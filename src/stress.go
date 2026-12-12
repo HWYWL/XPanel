@@ -3,8 +3,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"os"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -57,7 +55,7 @@ func stressFilePath() string { return dataPath("hw-stress.json") }
 
 func loadStressHistory() []StressTest {
 	var list []StressTest
-	if b, err := os.ReadFile(stressFilePath()); err == nil {
+	if b, err := hostReadFile(stressFilePath()); err == nil {
 		_ = json.Unmarshal(b, &list)
 	}
 	return list
@@ -70,7 +68,7 @@ func saveStressHistory(t StressTest) {
 		list = list[:10]
 	}
 	b, _ := json.Marshal(list)
-	_ = os.WriteFile(stressFilePath(), b, 0o644)
+	_ = hostWriteFile(stressFilePath(), b, 0o644)
 }
 
 func stressCopy() *StressTest {
@@ -285,10 +283,14 @@ func apiStressStatus(w http.ResponseWriter, r *http.Request) {
 			t.ElapsedMs = (stressPauseAt.Sub(stressStart) - stressPausedTotal).Milliseconds()
 		}
 	}
-	ok(w, map[string]any{"test": t, "live": stressBusy.Load(), "cores": runtime.NumCPU()})
+	ok(w, map[string]any{"test": t, "live": stressBusy.Load(), "cores": srcNumCPU()})
 }
 
 func apiStressStart(w http.ResponseWriter, r *http.Request) {
+	if err := requireLocal("CPU 压力测试"); err != nil {
+		fail(w, err)
+		return
+	}
 	var in struct {
 		Workers   int `json:"workers"`
 		Duration  int `json:"duration"`

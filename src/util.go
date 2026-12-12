@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -43,14 +42,11 @@ func fmtRate(bps float64) string {
 func runCmd(name string, args ...string) (string, error) {
 	ctx, cancel := contextWithTimeout(8 * time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	out, err := hostCommandContext(ctx, name, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
-func hasCmd(name string) bool {
-	_, err := exec.LookPath(name)
-	return err == nil
-}
+func hasCmd(name string) bool { return hostHasCmd(name) }
 
 // isPrivateIP 判断是否内网 / 本机地址：登录限流与首次设置放行都以它为准。
 func isPrivateIP(ip string) bool {

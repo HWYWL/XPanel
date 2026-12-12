@@ -250,6 +250,11 @@ function moreSheetHTML() {
         <button class="fs-x" data-act="more-close" aria-label="关闭">${ico('x', 16)}</button>
       </div>
       <div class="fs-body">${body}
+        <button class="fs-src" type="button" data-act="src-pick">
+          <span class="fs-src-k">数据源</span>
+          <span class="fs-src-v" id="fsSrcName">${esc(srcLabel())}</span>
+          <span class="fs-src-go">切换</span>
+        </button>
         <div class="fs-acct"><span>${esc(AUTH.user || 'admin')}</span>
           <button class="fs-out" type="button" data-act="logout">退出登录</button></div>
       </div>
@@ -588,7 +593,7 @@ function renderHome(view, d) {
 
   const tiles = [
     { k: 'network', label: '网络', value: net.ifaces.filter((i) => i.has_v4).length + '/' + net.ifaces.length, unit: '在线', note: '下行 ' + fmtRate(net.rx) + ' · 上行 ' + fmtRate(net.tx), st: netState, stText: netState === 'ok' ? '正常' : '异常' },
-    { k: 'docker', label: 'Docker', value: (dk.running || 0) + '/' + (dk.total || 0), unit: '运行', note: (dk.total || 0) ? (dk.projects || 0) + ' 个编排项目 · ' + (dk.images || 0) + ' 个镜像' : '没有容器或未安装 Docker', st: dk.total ? 'ok' : 'plain', stText: dk.total ? '正常' : '未运行' },
+    { k: 'docker', label: 'Docker', value: (dk.running || 0) + '/' + (dk.total || 0), unit: '运行', note: (dk.total || 0) ? (dk.projects || 0) + ' 个编排项目 · ' + (dk.images || 0) + ' 个镜像' : (dk.state === 'deny' ? '当前账号无 docker.sock 权限' : dk.state === 'down' ? '守护进程未运行' : '没有容器或未安装 Docker'), st: dk.total ? 'ok' : dk.state === 'deny' || dk.state === 'down' ? 'warn' : 'plain', stText: dk.total ? '正常' : dk.state === 'deny' ? '无权限' : dk.state === 'down' ? '未运行' : '—' },
     { k: 'disk', label: '存储', value: worst.percent.toFixed(0), unit: '% 已用', note: worst.mount + ' · ' + fmtBytes(worst.avail) + ' 可用', st: diskState, stText: diskState === 'ok' ? '正常' : diskState === 'warn' ? '留意' : '告急' },
     { k: 'power', label: '温度', value: temp ? temp.toFixed(1) : '—', unit: temp ? '℃' : '', note: '负载 ' + (d.load || [0])[0] + ' · ' + cpu.cores + ' 核', st: temp >= 78 ? 'danger' : temp >= 66 ? 'warn' : 'ok', stText: temp >= 78 ? '过热' : temp >= 66 ? '偏高' : '正常' },
   ];
@@ -726,10 +731,12 @@ function renderHome(view, d) {
     <div class="hx-col">
       <div class="hx-ct">${ico('docker', 14)}Docker<span class="more" data-act="nav" data-page="docker">管理 ›</span></div>
       <div class="hx-dk-top">
-        <div class="hx-dk"><b>${dk.running || 0}<small>/${dk.total || 0}</small></b><span>容器运行中</span></div>
+        ${dk.state && dk.state !== 'ok'
+      ? `<div class="hx-dk-note">${dk.state === 'deny' ? '当前账号没有 docker.sock 权限，看不到容器（把账号加进 docker 组后重连）' : dk.state === 'none' ? '这台机器上没有装 Docker' : 'Docker 守护进程没有运行'}</div>`
+      : `<div class="hx-dk"><b>${dk.running || 0}<small>/${dk.total || 0}</small></b><span>容器运行中</span></div>
         <div class="hx-dk"><b>${dk.projects || 0}</b><span>编排项目</span></div>
         <div class="hx-dk"><b>${dk.images || 0}</b><span>本地镜像</span></div>
-        <div class="hx-dk"><b class="hx-ok">${0}</b><span>可更新</span></div>
+        <div class="hx-dk"><b class="hx-ok">${0}</b><span>可更新</span></div>`}
       </div>
       <div class="hx-dk-line"><i class="s-img"></i>镜像 ${esc(dk.img_text || '—')}<b>可回收 ${esc(dk.img_reclaim || '—')}</b></div>
       <div class="hx-dk-line"><i class="s-build"></i>构建缓存 ${esc(dk.build_text || '—')}<b>可清理 ${esc(dk.build_reclaim || '—')}</b></div>
@@ -790,4 +797,107 @@ async function loadHomeEvents() {
         </div>
       </div>`).join('') : '<div class="empty">还没有任何记录（运行监控、体检报告都会出现在这里）</div>';
   } catch (e) { /* ignore */ }
+}
+
+/* ---------------- 数据源（本机 / SSH 远端） ----------------
+   默认看面板所在设备；选了远端主机后，后端所有采集都走 SSH，
+   那台机器上什么都不用装。这里只负责状态显示与切换。 */
+let SRC = { id: '', remote: false, ok: true, name: '', host: '', user: '', port: 0, err: '', hosts: [] };
+
+function srcLabel() {
+  if (!SRC.remote) return '本机';
+  return SRC.name || (SRC.user + '@' + SRC.host);
+}
+
+async function loadSrc() {
+  try {
+    const st = await api('/api/host');
+    if (st) SRC = Object.assign(SRC, st);
+  } catch (e) { /* 拿不到就当本机，不挡首屏 */ }
+  paintSrc();
+}
+
+function paintSrc() {
+  const chip = $('#srcChip');
+  const nm = $('#srcName');
+  const bn = $('#srcBanner');
+  if (nm) nm.textContent = srcLabel();
+  const fsnm = $('#fsSrcName');
+  if (fsnm) fsnm.textContent = srcLabel();
+  if (chip) {
+    chip.classList.toggle('remote', !!SRC.remote);
+    chip.classList.toggle('bad', !SRC.ok);
+    chip.title = SRC.remote
+      ? '数据来自 ' + SRC.user + '@' + SRC.host + '（SSH 读取）'
+      : '数据来自面板所在设备';
+  }
+  if (!bn) return;
+  if (SRC.remote && !SRC.ok) {
+    bn.hidden = false;
+    bn.className = 'src-banner bad';
+    bn.dataset.act = 'src-pick';
+    bn.innerHTML = `<span class="src-b-ico">${ico('bell', 13)}</span>
+      <span class="src-b-txt">连不上 <b>${esc(srcLabel())}</b>：${esc(SRC.err || '连接失败')}</span>
+      <span class="sp"></span>
+      <button class="btn btn-sm" data-act="src-retry">重试</button>
+      <button class="btn btn-sm" data-act="src-pick">更换</button>`;
+    return;
+  }
+  if (SRC.remote) {
+    bn.hidden = false;
+    bn.className = 'src-banner';
+    // 整条横幅可点：手机上按钮太挤，直接点横幅就换
+    bn.dataset.act = 'src-pick';
+    srcWatch();
+    bn.innerHTML = `<span class="src-b-ico">${ico('terminal', 13)}</span>
+      <span class="src-b-txt">正在查看 <b>${esc(srcLabel())}</b> 的数据</span>
+      <span class="src-b-meta mono">${esc(SRC.user + '@' + SRC.host)} · SSH 读取${SRC.ms ? ' · ' + SRC.ms + 'ms' : ''}</span>
+      <span class="sp"></span>
+      <button class="btn btn-sm" data-act="src-pick">切换数据源</button>`;
+    return;
+  }
+  bn.hidden = true;
+  bn.innerHTML = '';
+  delete bn.dataset.act;
+  return;
+}
+
+// 远端模式下每 30 秒复查一次连通性：机器重启 / 断网时横幅要自己变红，
+// 而不是让人对着满屏「—」猜是不是数据源挂了。
+function srcWatch() {
+  if (srcWatch._t) return;
+  srcWatch._t = setInterval(async () => {
+    if (!SRC.remote) return;
+    try {
+      const st = await api('/api/host');
+      if (st) SRC = Object.assign(SRC, st);
+      paintSrc();
+    } catch (e) { /* 面板自己不通时这里也会失败，忽略 */ }
+  }, 30000);
+}
+
+function srcPickDialog() {
+  const root = $('#modalRoot');
+  const cur = SRC.remote ? SRC.id : 'local';
+  const rows = (SRC.hosts || []).map((h) => {
+    const isLocal = h.kind === 'local';
+    const addr = isLocal ? '面板所在设备' : h.user + '@' + h.host + (h.port && h.port !== 22 ? ':' + h.port : '');
+    return `<button class="src-row ${h.id === cur ? 'on' : ''}" data-act="src-go" data-id="${esc(h.id)}">
+      <span class="src-row-ico">${ico(isLocal ? 'cpu' : 'terminal', 15)}</span>
+      <span class="src-row-main"><b>${esc(h.name)}</b><em class="mono">${esc(addr)}</em></span>
+      ${h.id === cur ? '<span class="chip ok">当前</span>' : ''}
+    </button>`;
+  }).join('');
+  root.innerHTML = `<div class="mask"><div class="modal src-modal">
+    <div class="modal-h">选择数据源</div>
+    <div class="modal-b">
+      <div class="src-tip">选一台机器，面板就通过 SSH 读它的数据——那台机器上不用装任何东西。
+        主机来自「SSH 终端」的主机簿，凭据也存在那里。</div>
+      <div class="src-list">${rows || '<div class="empty">还没有别的主机，先去「SSH 终端」添加一台</div>'}</div>
+    </div>
+    <div class="modal-f"><button class="btn" data-close="1">取消</button></div>
+  </div></div>`;
+  root.querySelector('.mask').addEventListener('click', (ev) => {
+    if (ev.target.classList.contains('mask') || ev.target.dataset.close) root.innerHTML = '';
+  });
 }

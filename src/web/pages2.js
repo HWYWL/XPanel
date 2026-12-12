@@ -165,6 +165,41 @@ document.addEventListener('click', async (e) => {
     return;
   }
 
+  if (act === 'src-pick') {
+    // 主机列表随 /api/host 一起回来；第一次没拿到就现取一次
+    if (!SRC.hosts || !SRC.hosts.length) await loadSrc();
+    srcPickDialog();
+    return;
+  }
+  if (act === 'src-go') {
+    const id = t.dataset.id;
+    if (!id || id === (SRC.remote ? SRC.id : 'local')) { $('#modalRoot').innerHTML = ''; return; }
+    t.disabled = true;
+    try {
+      await api('/api/host/select', { method: 'POST', body: JSON.stringify({ id }) });
+    } catch (err) {
+      t.disabled = false;
+      toast('切不过去：' + err.message, 4200);
+      return;
+    }
+    // 整页重载：各页缓存、采样基线都是上一台机器的，重载最干净
+    location.reload();
+    return;
+  }
+  if (act === 'src-retry') {
+    t.disabled = true;
+    try {
+      await api('/api/host/reconnect', { method: 'POST', body: '{}' });
+    } catch (err) {
+      t.disabled = false;
+      toast('还是连不上：' + err.message, 4200);
+      await loadSrc();
+      return;
+    }
+    location.reload();
+    return;
+  }
+
   if (act === 'ab-copy') {
     const d = AB.d;
     if (!d) return;
@@ -430,6 +465,7 @@ function modal(title, body) {
 /* ---------------- 启动 ---------------- */
 async function boot() {
   try { AUTH = await api('/api/auth/status'); } catch (e) { /* 未登录时上面已跳走 */ }
+  await loadSrc();
   try {
     const s = await api('/api/settings');
     S.settings = s.settings;

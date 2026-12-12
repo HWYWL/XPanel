@@ -7,12 +7,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -76,7 +74,7 @@ var svcHZ = func() float64 {
 var svcUptimeAt float64
 
 func svcUptime() float64 {
-	b, err := os.ReadFile("/proc/uptime")
+	b, err := hostReadFile("/proc/uptime")
 	if err != nil {
 		return 0
 	}
@@ -135,31 +133,13 @@ var (
 	svcIOPrevAt time.Time
 )
 
-func svcReadIO(pid int) (uint64, uint64) {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/io")
-	if err != nil {
-		return 0, 0
-	}
-	var r, w uint64
-	for _, line := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(line, "read_bytes:"); ok {
-			r, _ = strconv.ParseUint(strings.TrimSpace(v), 10, 64)
-		} else if v, ok := strings.CutPrefix(line, "write_bytes:"); ok {
-			w, _ = strconv.ParseUint(strings.TrimSpace(v), 10, 64)
-		}
-	}
-	return r, w
-}
+// svcReadIO 走同一份进程快照：远端模式下逐进程读 /proc/<pid>/io 是几百次往返
+func svcReadIO(pid int) (uint64, uint64) { return procIO(pid) }
 
 func svcSampleIO() {
 	cur := map[int][2]uint64{}
-	entries, _ := os.ReadDir("/proc")
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		if r, w := svcReadIO(pid); r > 0 || w > 0 {
+	for pid, raw := range procDump() {
+		if r, w := parseIO(raw.IO); r > 0 || w > 0 {
 			cur[pid] = [2]uint64{r, w}
 		}
 	}
@@ -417,7 +397,7 @@ func svcDockerAuto() []SvcAuto {
 	sh := "docker ps -aq 2>/dev/null | xargs -r docker inspect --format '{{.Name}}|{{.HostConfig.RestartPolicy.Name}}|{{.State.Status}}|{{.Config.Image}}|{{if .State.Running}}{{.State.StartedAt}}{{end}}' 2>/dev/null"
 	ctx, cancel := contextWithTimeout(20 * time.Second)
 	defer cancel()
-	b, err := exec.CommandContext(ctx, "sh", "-c", sh).CombinedOutput()
+	b, err := hostCommandContext(ctx, "sh", "-c", sh).CombinedOutput()
 	if err != nil && len(b) == 0 {
 		return nil
 	}
@@ -465,8 +445,12 @@ func svcAutoInvalidate() {
 /* ---------------- 接口 ---------------- */
 
 func apiServices(w http.ResponseWriter, r *http.Request) {
+	tS := time.Now()
 	procs, total, cpuPct, _, attn := svcProcs()
+	timingLog("svc.procs", tS)
+	tU := time.Now()
 	units := systemdUnits()
+	timingLog("svc.units", tU)
 	running := 0
 	for _, u := range units {
 		if u.Active == "active" {
@@ -474,7 +458,9 @@ func apiServices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	mem := readMemInfo()
+	tA := time.Now()
 	auto := svcAutoGet()
+	timingLog("svc.auto", tA)
 	// 页签：全部 / 系统服务 / 容器
 	tabs := []map[string]any{
 		{"k": "all", "t": "全部", "n": len(auto)},
@@ -523,11 +509,11 @@ func apiSvcAct(w http.ResponseWriter, r *http.Request) {
 	}
 	switch req.Action {
 	case "kill":
-		if req.PID <= 1 || req.PID == os.Getpid() {
+		if req.PID <= 1 || (!srcIsRemote() && req.PID == os.Getpid()) {
 			fail(w, errString("这个进程不允许结束"))
 			return
 		}
-		if err := syscall.Kill(req.PID, syscall.SIGTERM); err != nil {
+		if err := hostKill(req.PID, "TERM"); err != nil {
 			fail(w, err)
 			return
 		}
@@ -566,7 +552,7 @@ func apiSvcAct(w http.ResponseWriter, r *http.Request) {
 			}
 			ctx, cancel := contextWithTimeout(20 * time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(ctx, "docker", "update", "--restart", pol, req.Name).CombinedOutput()
+			out, err := hostCommandContext(ctx, "docker", "update", "--restart", pol, req.Name).CombinedOutput()
 			if err != nil {
 				fail(w, errString(strings.TrimSpace(string(out))+" "+err.Error()))
 				return

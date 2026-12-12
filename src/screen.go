@@ -6,8 +6,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -158,7 +156,7 @@ func diskRates() []DiskIOSpeed {
 // blockDevicesAll 比硬盘页那份更全：带上 eMMC 的 boot0/boot1 与阵列，
 // 大屏的「硬盘状态」表才有内容可列。
 func blockDevicesAll() []DiskDev {
-	entries, err := os.ReadDir("/sys/block")
+	entries, err := hostReadDir("/sys/block")
 	if err != nil {
 		return nil
 	}
@@ -172,7 +170,7 @@ func blockDevicesAll() []DiskDev {
 		}
 		base := filepath.Join("/sys/block", name)
 		d := DiskDev{Name: name, Kind: "disk"}
-		if b, err := os.ReadFile(filepath.Join(base, "size")); err == nil {
+		if b, err := hostReadFile(filepath.Join(base, "size")); err == nil {
 			if v, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64); err == nil {
 				d.Size = v * 512
 			}
@@ -185,7 +183,7 @@ func blockDevicesAll() []DiskDev {
 			parent = name[:i]
 		}
 		for _, f := range []string{"device/model", "device/name"} {
-			if b, err := os.ReadFile(filepath.Join(base, f)); err == nil {
+			if b, err := hostReadFile(filepath.Join(base, f)); err == nil {
 				if s := strings.TrimSpace(string(b)); s != "" {
 					d.Model = s
 					break
@@ -194,7 +192,7 @@ func blockDevicesAll() []DiskDev {
 		}
 		if d.Model == "" && parent != name {
 			for _, f := range []string{"device/model", "device/name"} {
-				if b, err := os.ReadFile(filepath.Join("/sys/block", parent, f)); err == nil {
+				if b, err := hostReadFile(filepath.Join("/sys/block", parent, f)); err == nil {
 					if s := strings.TrimSpace(string(b)); s != "" {
 						d.Model = s
 						break
@@ -210,7 +208,7 @@ func blockDevicesAll() []DiskDev {
 		case strings.HasPrefix(name, "md"):
 			d.Kind = "阵列"
 		case strings.HasPrefix(name, "sd"), strings.HasPrefix(name, "hd"):
-			if b, err := os.ReadFile(filepath.Join(base, "queue/rotational")); err == nil && strings.TrimSpace(string(b)) == "1" {
+			if b, err := hostReadFile(filepath.Join(base, "queue/rotational")); err == nil && strings.TrimSpace(string(b)) == "1" {
 				d.Kind = "HDD"
 			} else {
 				d.Kind = "SSD"
@@ -241,7 +239,7 @@ func blockDevicesAll() []DiskDev {
 
 func tcpEstablished() (all, ext int) {
 	for _, path := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
-		b, err := os.ReadFile(path)
+		b, err := hostReadFile(path)
 		if err != nil {
 			continue
 		}
@@ -359,7 +357,7 @@ func refreshGeo(ip string) {
 	body, err := geoFetch(url)
 	if err != nil {
 		// Go 的 http 在某些精简系统上连上却不回包（curl 却正常），兜一层 curl
-		body, err = exec.Command("curl", "-s", "-m", "6", "--max-time", "6", url).Output()
+		body, err = hostCommand("curl", "-s", "-m", "6", "--max-time", "6", url).Output()
 	}
 	if err != nil {
 		g.Note = "定位请求失败：" + err.Error()

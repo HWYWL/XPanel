@@ -74,6 +74,10 @@ func stLevelOfMBps(mbps float64) int {
 }
 
 func apiStScan(w http.ResponseWriter, r *http.Request) {
+	if err := requireLocal("磁盘扫描"); err != nil {
+		fail(w, err)
+		return
+	}
 	if r.Method == "POST" {
 		var in struct {
 			Action    string `json:"action"`

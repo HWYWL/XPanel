@@ -53,6 +53,10 @@ func ndCapDir() string {
 }
 
 func apiNDCapture(w http.ResponseWriter, r *http.Request) {
+	if err := requireLocal("抓包"); err != nil {
+		fail(w, err)
+		return
+	}
 	capMu.Lock()
 	st := capState
 	capMu.Unlock()
@@ -115,6 +119,10 @@ func ndCapList() []NDCap {
 }
 
 func apiNDCaptureStart(w http.ResponseWriter, r *http.Request) {
+	if err := requireLocal("抓包"); err != nil {
+		fail(w, err)
+		return
+	}
 	var b struct {
 		Iface  string `json:"iface"`
 		Filter string `json:"filter"`
@@ -148,6 +156,10 @@ func apiNDCaptureStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func apiNDCaptureStop(w http.ResponseWriter, r *http.Request) {
+	if err := requireLocal("抓包"); err != nil {
+		fail(w, err)
+		return
+	}
 	capMu.Lock()
 	if capStop != nil {
 		select {
@@ -160,6 +172,10 @@ func apiNDCaptureStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func apiNDCaptureDel(w http.ResponseWriter, r *http.Request) {
+	if err := requireLocal("抓包"); err != nil {
+		fail(w, err)
+		return
+	}
 	name := filepath.Base(r.URL.Query().Get("name"))
 	if name == "" || strings.Contains(name, "..") {
 		writeJSON(w, 200, map[string]any{"ok": false, "error": "文件名不合法"})

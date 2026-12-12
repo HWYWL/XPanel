@@ -10,8 +10,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
@@ -226,7 +224,7 @@ func ncLoadSec() {
 		return
 	}
 	ncSecReady = true
-	b, err := os.ReadFile(dataPath("net_sec.json"))
+	b, err := hostReadFile(dataPath("net_sec.json"))
 	if err == nil {
 		_ = json.Unmarshal(b, &ncSec)
 	}
@@ -271,7 +269,7 @@ func ncLoadSec() {
 func ncSaveSec() {
 	b, err := json.MarshalIndent(ncSec, "", "  ")
 	if err == nil {
-		_ = os.WriteFile(dataPath("net_sec.json"), b, 0644)
+		_ = hostWriteFile(dataPath("net_sec.json"), b, 0644)
 	}
 }
 
@@ -928,7 +926,7 @@ func ncFlowRank() []NCOutboundRank {
 /* ---------------- 趋势历史 ---------------- */
 
 func ncLoadHist() []NCHistPoint {
-	b, err := os.ReadFile(dataPath("net_hist.json"))
+	b, err := hostReadFile(dataPath("net_hist.json"))
 	if err != nil {
 		return []NCHistPoint{}
 	}
@@ -940,7 +938,7 @@ func ncLoadHist() []NCHistPoint {
 func ncSaveHist(pts []NCHistPoint) {
 	b, err := json.Marshal(pts)
 	if err == nil {
-		_ = os.WriteFile(dataPath("net_hist.json"), b, 0644)
+		_ = hostWriteFile(dataPath("net_hist.json"), b, 0644)
 	}
 }
 
@@ -1059,14 +1057,14 @@ func ncIptables(action, ip string) error {
 	}
 	// 先把同 IP 的旧规则清掉，避免重复 -I 把 INPUT 链撑爆
 	for i := 0; i < 6; i++ {
-		if err := exec.Command("iptables", "-D", "INPUT", "-s", ip, "-j", "DROP").Run(); err != nil {
+		if err := hostCommand("iptables", "-D", "INPUT", "-s", ip, "-j", "DROP").Run(); err != nil {
 			break
 		}
 	}
 	if action == "-D" {
 		return nil
 	}
-	return exec.Command("iptables", "-I", "INPUT", "-s", ip, "-j", "DROP").Run()
+	return hostCommand("iptables", "-I", "INPUT", "-s", ip, "-j", "DROP").Run()
 }
 
 func ncBan(ip, country, reason, action string) {

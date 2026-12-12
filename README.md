@@ -19,6 +19,17 @@ sudo ./scripts/install.sh        # 装二进制 + systemd unit 并启动
 
 首页把所有指标收在一屏：健康分、CPU/内存/存储/网络/温度、吃资源的进程、告警与体检结论。
 
+## 看别的机器：SSH 数据源
+
+面板只装一处也能看多台机器。侧栏底部「数据源」选中一个 SSH 主机后，整站数据都改成
+从那台机器读：**目标机不装任何东西**，有 SSH 账号就行。
+
+- 连接、切换、断线重连都在侧栏/顶部横幅里，重启后自动恢复上次的选择（`data/source.json`）
+- 只需要读权限；非 root 时进程 IO、Docker 会有可见的限制（页面会写明原因）
+- 只能本机做的动作（抓包、磁盘扫描、CPU 压测、空间分析扫盘）在远端下自动禁用并说明
+
+实现分层与边界见 [docs/design/flow-source.md](docs/design/flow-source.md)。
+
 ## 快速开始
 
 ```bash
@@ -54,7 +65,7 @@ sudo ./xpanel -listen 0.0.0.0:8686 -data /var/lib/xpanel
 ```
 src/            Go 源码：main.go 注册路由与启动采样协程，其余按页面分文件
 src/web/        前端（原生 JS，无构建）：app.js 骨架 + 每页一个脚本
-docs/design/    视觉与认证流程规范（改界面前先读）
+docs/design/    视觉、认证与数据源规范（改界面前先读）
 scripts/        install.sh / uninstall.sh / 前端全局重名检查
 systemd/        xpanel.service 模板
 ```
@@ -66,7 +77,7 @@ systemd/        xpanel.service 模板
 - 单管理员账号；会话只存内存，**重启面板 = 所有人重新登录**（升级后要重登是预期行为）。
 - 默认 12 小时过期，「记住我」30 天；同一 IP 连续失败 5 次锁 15 分钟。
 - 改密码会踢掉所有会话。
-- 数据只落在数据目录：`auth.json`、`settings.json`、`ssh_hosts.json`、各类采样缓存，均为 0600。
+- 数据只落在数据目录：`auth.json`、`settings.json`、`ssh_hosts.json`、`source.json`、各类采样缓存，均为 0600。
 
 ## 许可
 

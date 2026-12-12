@@ -2,8 +2,6 @@ package main
 
 import (
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -19,7 +17,7 @@ type SSHInfo struct {
 
 func sshConfig() SSHInfo {
 	info := SSHInfo{Port: 22, PasswordAuth: true}
-	b, err := os.ReadFile("/etc/ssh/sshd_config")
+	b, err := hostReadFile("/etc/ssh/sshd_config")
 	if err != nil {
 		info.Label = "未安装"
 		return info
@@ -48,9 +46,9 @@ func sshConfig() SSHInfo {
 		}
 	}
 	// 附加配置目录
-	extra, _ := filepath.Glob("/etc/ssh/sshd_config.d/*.conf")
+	extra, _ := hostGlob("/etc/ssh/sshd_config.d/*.conf")
 	for _, p := range extra {
-		eb, err := os.ReadFile(p)
+		eb, err := hostReadFile(p)
 		if err != nil {
 			continue
 		}
@@ -72,9 +70,9 @@ func sshConfig() SSHInfo {
 		}
 	}
 	for _, p := range []string{"/root/.ssh/authorized_keys", "/home/*/.ssh/authorized_keys"} {
-		ms, _ := filepath.Glob(p)
+		ms, _ := hostGlob(p)
 		for _, m := range ms {
-			if kb, err := os.ReadFile(m); err == nil {
+			if kb, err := hostReadFile(m); err == nil {
 				for _, l := range strings.Split(string(kb), "\n") {
 					if strings.HasPrefix(strings.TrimSpace(l), "ssh-") {
 						info.KeyCount++
@@ -150,7 +148,7 @@ type Account struct {
 }
 
 func accounts() []Account {
-	b, err := os.ReadFile("/etc/passwd")
+	b, err := hostReadFile("/etc/passwd")
 	if err != nil {
 		return nil
 	}

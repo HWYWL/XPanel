@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -201,7 +200,7 @@ func startStorageSampler() {
 }
 
 func stSampleIO() {
-	b, err := os.ReadFile("/proc/diskstats")
+	b, err := hostReadFile("/proc/diskstats")
 	if err != nil {
 		return
 	}
@@ -253,7 +252,7 @@ func stRate(name string) (float64, float64) {
 /* ---------------- 物理设备 ---------------- */
 
 func stDeviceList() []stDev {
-	entries, err := os.ReadDir("/sys/block")
+	entries, err := hostReadDir("/sys/block")
 	if err != nil {
 		return nil
 	}
@@ -265,10 +264,10 @@ func stDeviceList() []stDev {
 		}
 		base := filepath.Join("/sys/block", name)
 		// 只认真正带 device 的物理盘；虚拟设备（dm/md/loop/zram）不算
-		if _, err := os.Stat(filepath.Join(base, "device")); err != nil {
+		if _, err := hostStat(filepath.Join(base, "device")); err != nil {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(base, "partition")); err == nil {
+		if _, err := hostStat(filepath.Join(base, "partition")); err == nil {
 			continue
 		}
 		out = append(out, stDevRead(name))
@@ -293,7 +292,7 @@ func stSkipDev(name string) bool {
 }
 
 func stReadStr(p string) string {
-	b, err := os.ReadFile(p)
+	b, err := hostReadFile(p)
 	if err != nil {
 		return ""
 	}
@@ -303,7 +302,7 @@ func stReadStr(p string) string {
 func stDevRead(name string) stDev {
 	base := filepath.Join("/sys/block", name)
 	d := stDev{Name: name, Path: "/dev/" + name}
-	if b, err := os.ReadFile(filepath.Join(base, "size")); err == nil {
+	if b, err := hostReadFile(filepath.Join(base, "size")); err == nil {
 		if v, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64); err == nil {
 			d.Size = v * 512
 		}
@@ -621,7 +620,7 @@ func stHoursText(h int) string {
 
 func stArrays() ([]stArray, string) {
 	var out []stArray
-	b, err := os.ReadFile("/proc/mdstat")
+	b, err := hostReadFile("/proc/mdstat")
 	if err == nil {
 		lines := strings.Split(string(b), "\n")
 		for i := 0; i < len(lines); i++ {
@@ -795,14 +794,14 @@ func stChain(dev string) ([]string, []string) {
 		if strings.HasPrefix(name, "md") {
 			mds = append(mds, name)
 		}
-		if slaves, err := os.ReadDir(filepath.Join("/sys/block", name, "slaves")); err == nil && len(slaves) > 0 {
+		if slaves, err := hostReadDir(filepath.Join("/sys/block", name, "slaves")); err == nil && len(slaves) > 0 {
 			for _, s := range slaves {
 				walk(s.Name())
 			}
 			return
 		}
 		if p := stParentDisk(name); p != name {
-			if _, err := os.Stat(filepath.Join("/sys/block", p)); err == nil {
+			if _, err := hostStat(filepath.Join("/sys/block", p)); err == nil {
 				walk(p)
 				return
 			}
@@ -851,7 +850,7 @@ func stParentDisk(name string) string {
 func stMode(mds []string, diskCount int) (string, string) {
 	if len(mds) > 0 {
 		level := "RAID"
-		if b, err := os.ReadFile("/proc/mdstat"); err == nil {
+		if b, err := hostReadFile("/proc/mdstat"); err == nil {
 			for _, line := range strings.Split(string(b), "\n") {
 				if !strings.HasPrefix(line, mds[0]) || !strings.Contains(line, " : ") {
 					continue

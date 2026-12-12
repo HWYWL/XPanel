@@ -199,15 +199,16 @@ func spVolName(mount string) string {
 // 各卷用量：已用按 total - Bfree 算（和 df 一致），剩余用 Bavail（普通用户真能写的量）
 func spVolList() []spVol {
 	out := []spVol{}
-	for _, m := range clVolumes() {
-		var st syscall.Statfs_t
-		if err := syscall.Statfs(m, &st); err != nil {
+	vols := clVolumes()
+	stats := hostFSStats(vols)
+	for _, m := range vols {
+		st, ok := stats[m]
+		if !ok {
 			continue
 		}
-		total := int64(st.Blocks) * int64(st.Bsize)
-		free := int64(st.Bfree) * int64(st.Bsize)
-		avail := int64(st.Bavail) * int64(st.Bsize)
-		used := total - free
+		total := int64(st.Total)
+		used := int64(st.Used)
+		avail := int64(st.Avail)
 		v := spVol{Mount: m, Name: spVolName(m), Total: total, Used: used, Avail: avail}
 		if total > 0 {
 			v.Pct = float64(used) / float64(total) * 100
@@ -224,7 +225,7 @@ func spCachePath(mount string) string {
 }
 
 func spLoadCache(mount string) *spCacheFile {
-	b, err := os.ReadFile(spCachePath(mount))
+	b, err := hostReadFile(spCachePath(mount))
 	if err != nil {
 		return nil
 	}
@@ -237,7 +238,7 @@ func spLoadCache(mount string) *spCacheFile {
 
 func spSaveCache(mount string, cf *spCacheFile) error {
 	p := spCachePath(mount)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := hostMkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
 	return writeFileJSON(p, cf)
@@ -249,7 +250,7 @@ func writeFileJSON(p string, v any) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := hostWriteFile(tmp, b, 0o644); err != nil {
 		return err
 	}
 	return os.Rename(tmp, p)
@@ -330,7 +331,7 @@ func spSkipTop(name string) bool {
 // 走进去等于把容器里看到的东西再加一遍，数据会翻倍。
 func spForeignMounts(mount string) map[string]bool {
 	out := map[string]bool{}
-	b, err := os.ReadFile("/proc/mounts")
+	b, err := hostReadFile("/proc/mounts")
 	if err != nil {
 		return out
 	}
@@ -434,7 +435,7 @@ func spScanVolume(mount string) (*spSummary, error) {
 		budget = 1
 	}
 
-	walkErr := filepath.WalkDir(mount, func(p string, d fs.DirEntry, err error) error {
+	walkErr := hostWalkDir(mount, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			errCount++
 			if d != nil && d.IsDir() {
@@ -567,7 +568,7 @@ func spScanVolume(mount string) (*spSummary, error) {
 			continue
 		}
 		base := strings.TrimSuffix(a.Path, filepath.Ext(a.Path))
-		if fi, err := os.Stat(base); err == nil && fi.IsDir() {
+		if fi, err := hostStat(base); err == nil && fi.IsDir() {
 			extracted = append(extracted, a)
 			extractedBytes += a.Size
 		}
@@ -788,7 +789,7 @@ func spDupDetect(mount string, cands []spFile) ([]spDupGroup, int, int64, bool) 
 
 // 读文件前 n 字节（whole=true 时读满整个文件）算 sha256
 func spHash(p string, n int64, whole bool) (string, error) {
-	f, err := os.Open(p)
+	f, err := hostOpen(p)
 	if err != nil {
 		return "", err
 	}
@@ -834,7 +835,7 @@ func spGrowPath() string { return dataPath("space-growth.json") }
 
 func spLoadGrow() *spGrowStore {
 	g := &spGrowStore{}
-	if b, err := os.ReadFile(spGrowPath()); err == nil {
+	if b, err := hostReadFile(spGrowPath()); err == nil {
 		_ = json.Unmarshal(b, g)
 	}
 	return g
@@ -909,7 +910,7 @@ func spCfgPath() string { return dataPath("space-cfg.json") }
 
 func spLoadCfg() spCfg {
 	c := spCfg{TrashAutoDays: 30, GrowthWarnGB: 50}
-	if b, err := os.ReadFile(spCfgPath()); err == nil {
+	if b, err := hostReadFile(spCfgPath()); err == nil {
 		_ = json.Unmarshal(b, &c)
 	}
 	if c.TrashAutoDays < 0 {
@@ -956,7 +957,7 @@ func spTrashLoad() {
 	if spTrashOK {
 		return
 	}
-	if b, err := os.ReadFile(spTrashIndexPath()); err == nil {
+	if b, err := hostReadFile(spTrashIndexPath()); err == nil {
 		_ = json.Unmarshal(b, spTrashD)
 	}
 	spTrashOK = true
@@ -996,7 +997,7 @@ func spDirSize(p string) int64 {
 	var total int64
 	var n int
 	deadline := time.Now().Add(3 * time.Second)
-	_ = filepath.WalkDir(p, func(_ string, d fs.DirEntry, err error) error {
+	_ = hostWalkDir(p, func(_ string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -1016,15 +1017,15 @@ func spDirSize(p string) int64 {
 }
 
 func spCopyRec(src, dst string) error {
-	fi, err := os.Lstat(src)
+	fi, err := hostLstat(src)
 	if err != nil {
 		return err
 	}
 	if fi.IsDir() {
-		if err := os.MkdirAll(dst, fi.Mode().Perm()); err != nil {
+		if err := hostMkdirAll(dst, fi.Mode().Perm()); err != nil {
 			return err
 		}
-		ents, err := os.ReadDir(src)
+		ents, err := hostReadDir(src)
 		if err != nil {
 			return err
 		}
@@ -1038,7 +1039,7 @@ func spCopyRec(src, dst string) error {
 	if !fi.Mode().IsRegular() {
 		return errors.New("只移动普通文件与目录")
 	}
-	in, err := os.Open(src)
+	in, err := hostOpen(src)
 	if err != nil {
 		return err
 	}
@@ -1059,7 +1060,7 @@ func spCopyRec(src, dst string) error {
 
 // 跨设备（EXDEV）时 rename 会失败，退化成复制 + 删除
 func spMove(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := hostMkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
 	err := os.Rename(src, dst)
@@ -1069,10 +1070,10 @@ func spMove(src, dst string) error {
 	var le *os.LinkError
 	if errors.As(err, &le) && errors.Is(le.Err, syscall.EXDEV) {
 		if err := spCopyRec(src, dst); err != nil {
-			_ = os.RemoveAll(dst)
+			_ = hostRemoveAll(dst)
 			return err
 		}
-		return os.RemoveAll(src)
+		return hostRemoveAll(src)
 	}
 	return err
 }
@@ -1095,7 +1096,7 @@ func spTrashMove(paths []string) (int, []string) {
 			skipped = append(skipped, filepath.Base(p)+"：路径不在允许范围")
 			continue
 		}
-		fi, err := os.Lstat(p)
+		fi, err := hostLstat(p)
 		if err != nil {
 			skipped = append(skipped, filepath.Base(p)+"：文件不存在")
 			continue
@@ -1114,7 +1115,7 @@ func spTrashMove(paths []string) (int, []string) {
 		}
 		dst := filepath.Join(spTrashDir(id), "payload")
 		if err := spMove(p, dst); err != nil {
-			_ = os.RemoveAll(spTrashDir(id))
+			_ = hostRemoveAll(spTrashDir(id))
 			skipped = append(skipped, filepath.Base(p)+"："+spErrText(err))
 			continue
 		}
@@ -1161,22 +1162,22 @@ func spTrashRestore(id string) (string, error) {
 	}
 	it := spTrashD.Items[idx]
 	src := filepath.Join(spTrashDir(it.ID), "payload")
-	if _, err := os.Lstat(src); err != nil {
+	if _, err := hostLstat(src); err != nil {
 		// 内容已经不在了，顺手把记录清掉
 		spTrashD.Items = append(spTrashD.Items[:idx], spTrashD.Items[idx+1:]...)
 		_ = spTrashSave()
 		return "", errors.New("回收站里的文件已经不在了，记录已清理")
 	}
-	if _, err := os.Lstat(it.Original); err == nil {
+	if _, err := hostLstat(it.Original); err == nil {
 		return "", errors.New("原位置已经有同名文件了，先处理它再还原")
 	}
-	if err := os.MkdirAll(filepath.Dir(it.Original), 0o755); err != nil {
+	if err := hostMkdirAll(filepath.Dir(it.Original), 0o755); err != nil {
 		return "", err
 	}
 	if err := spMove(src, it.Original); err != nil {
 		return "", err
 	}
-	_ = os.RemoveAll(spTrashDir(it.ID))
+	_ = hostRemoveAll(spTrashDir(it.ID))
 	spTrashD.Items = append(spTrashD.Items[:idx], spTrashD.Items[idx+1:]...)
 	if err := spTrashSave(); err != nil {
 		return "", err
@@ -1191,7 +1192,7 @@ func spTrashPurge(mount string) (int, int64) {
 	var freed int64
 	for _, it := range spTrashD.Items {
 		if mount == "" || it.Vol == mount {
-			_ = os.RemoveAll(spTrashDir(it.ID))
+			_ = hostRemoveAll(spTrashDir(it.ID))
 			n++
 			freed += it.Size
 			continue
@@ -1234,7 +1235,7 @@ func spTrashAuto() {
 			keep = append(keep, it)
 			continue
 		}
-		_ = os.RemoveAll(spTrashDir(it.ID))
+		_ = hostRemoveAll(spTrashDir(it.ID))
 		changed = true
 	}
 	spTrashD.Items = keep

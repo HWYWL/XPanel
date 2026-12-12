@@ -94,7 +94,7 @@ var (
 // （有些 NAS 系统会预建一个空的卷占位，没挂盘时进去是空的，不能摆在扫描范围里）
 func clVolumes() []string {
 	mounted := map[string]bool{}
-	if b, err := os.ReadFile("/proc/mounts"); err == nil {
+	if b, err := hostReadFile("/proc/mounts"); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
 			f := strings.Fields(line)
 			if len(f) >= 2 {
@@ -102,14 +102,14 @@ func clVolumes() []string {
 			}
 		}
 	}
-	m, _ := filepath.Glob("/vol*")
+	m, _ := hostGlob("/vol*")
 	out := []string{}
 	for _, p := range m {
 		base := filepath.Base(p)
 		if !regexp.MustCompile(`^vol[0-9]+$`).MatchString(base) {
 			continue
 		}
-		fi, err := os.Stat(p)
+		fi, err := hostStat(p)
 		if err != nil || !fi.IsDir() {
 			continue
 		}
@@ -131,7 +131,7 @@ func clLoadCfg() ClCfg {
 	clCfgMu.Lock()
 	defer clCfgMu.Unlock()
 	cfg := ClCfg{Auto: true}
-	if b, err := os.ReadFile(dataPath("clean_cfg.json")); err == nil {
+	if b, err := hostReadFile(dataPath("clean_cfg.json")); err == nil {
 		_ = json.Unmarshal(b, &cfg)
 	}
 	cfg.Volumes = clVolumes()
@@ -149,7 +149,7 @@ func clSaveCfg(cfg ClCfg) error {
 		cfg.ScanRoots = nil
 	}
 	b, _ := json.MarshalIndent(cfg, "", " ")
-	return os.WriteFile(dataPath("clean_cfg.json"), b, 0o644)
+	return hostWriteFile(dataPath("clean_cfg.json"), b, 0o644)
 }
 
 // clRoots 扫描的根：没配就是所有数据卷
@@ -176,7 +176,7 @@ func clExcluded(p string, cfg ClCfg) bool {
 func clPathSize(p string, olderThan time.Time) (int64, int) {
 	var size int64
 	n := 0
-	_ = filepath.Walk(p, func(_ string, info os.FileInfo, err error) error {
+	_ = hostWalk(p, func(_ string, info os.FileInfo, err error) error {
 		if err != nil || info == nil {
 			return nil
 		}
@@ -197,24 +197,24 @@ func clPathSize(p string, olderThan time.Time) (int64, int) {
 }
 
 func clRemovePath(p string) error {
-	fi, err := os.Lstat(p)
+	fi, err := hostLstat(p)
 	if err != nil {
 		return err
 	}
 	if fi.IsDir() {
-		return os.RemoveAll(p)
+		return hostRemoveAll(p)
 	}
-	return os.Remove(p)
+	return hostRemove(p)
 }
 
 // clRemoveChildren 清空目录里的东西，目录本身留着
 func clRemoveChildren(dir string) error {
-	ents, err := os.ReadDir(dir)
+	ents, err := hostReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, e := range ents {
-		_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+		_ = hostRemoveAll(filepath.Join(dir, e.Name()))
 	}
 	return nil
 }
@@ -369,14 +369,14 @@ func clDockerOK() bool { return hasCmd("docker") && dockerAvailable() }
 /* ---------------- 各类扫描 ---------------- */
 
 func clScanApt() []ClItem {
-	deb, _ := filepath.Glob("/var/cache/apt/archives/*.deb")
+	deb, _ := hostGlob("/var/cache/apt/archives/*.deb")
 	if len(deb) == 0 {
 		return nil
 	}
 	var size int64
 	sample := []string{}
 	for i, p := range deb {
-		if fi, err := os.Stat(p); err == nil {
+		if fi, err := hostStat(p); err == nil {
 			size += fi.Size()
 			if i < 10 {
 				sample = append(sample, filepath.Base(p)+"（"+fmtBytes(uint64(fi.Size()))+"）")
@@ -392,7 +392,7 @@ func clScanApt() []ClItem {
 
 func clScanTmp() []ClItem {
 	cut := time.Now().AddDate(0, 0, -7)
-	ents, err := os.ReadDir("/tmp")
+	ents, err := hostReadDir("/tmp")
 	if err != nil {
 		return nil
 	}
@@ -405,7 +405,7 @@ func clScanTmp() []ClItem {
 	var list []pair
 	for _, e := range ents {
 		p := filepath.Join("/tmp", e.Name())
-		fi, err := os.Lstat(p)
+		fi, err := hostLstat(p)
 		if err != nil || fi.ModTime().After(cut) {
 			continue
 		}
@@ -445,7 +445,7 @@ func clScanLogs() []ClItem {
 		s int64
 	}
 	var list []pair
-	_ = filepath.Walk("/var/log", func(p string, info os.FileInfo, err error) error {
+	_ = hostWalk("/var/log", func(p string, info os.FileInfo, err error) error {
 		if err != nil || info == nil || info.IsDir() {
 			return nil
 		}
@@ -505,7 +505,7 @@ func clScanJournal() []ClItem {
 }
 
 func clScanCoredump() []ClItem {
-	ents, err := os.ReadDir("/var/lib/systemd/coredump")
+	ents, err := hostReadDir("/var/lib/systemd/coredump")
 	if err != nil {
 		return nil
 	}
@@ -617,7 +617,7 @@ func clScanDockerLogs() []ClItem {
 		return nil
 	}
 	dir := filepath.Join(clDockerRoot(), "containers")
-	ents, err := os.ReadDir(dir)
+	ents, err := hostReadDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -627,9 +627,9 @@ func clScanDockerLogs() []ClItem {
 		if !e.IsDir() {
 			continue
 		}
-		g, _ := filepath.Glob(filepath.Join(dir, e.Name(), "*-json.log"))
+		g, _ := hostGlob(filepath.Join(dir, e.Name(), "*-json.log"))
 		for _, p := range g {
-			fi, err := os.Stat(p)
+			fi, err := hostStat(p)
 			if err != nil || fi.Size() < 50*1024*1024 {
 				continue
 			}
@@ -704,9 +704,9 @@ func clScanRecycle() []ClItem {
 	var out []ClItem
 	for _, root := range clRoots() {
 		// 部分 NAS 系统的本地回收站：<卷>/<uid>/.@#local/trash；共享目录另有 SMB 回收站：#recycle
-		cands, _ := filepath.Glob(filepath.Join(root, "*", ".@#local"))
-		cands2, _ := filepath.Glob(filepath.Join(root, "*", "#recycle"))
-		cands3, _ := filepath.Glob(filepath.Join(root, "#recycle"))
+		cands, _ := hostGlob(filepath.Join(root, "*", ".@#local"))
+		cands2, _ := hostGlob(filepath.Join(root, "*", "#recycle"))
+		cands3, _ := hostGlob(filepath.Join(root, "#recycle"))
 		for _, c := range append(append(cands, cands2...), cands3...) {
 			if clExcluded(c, cfg) {
 				continue
@@ -716,7 +716,7 @@ func clScanRecycle() []ClItem {
 				continue
 			}
 			sample := []string{}
-			_ = filepath.Walk(c, func(p string, info os.FileInfo, err error) error {
+			_ = hostWalk(c, func(p string, info os.FileInfo, err error) error {
 				if err != nil || info == nil || info.IsDir() || len(sample) >= 10 {
 					return nil
 				}
@@ -743,12 +743,12 @@ func clScanFpk() []ClItem {
 		patterns = append(patterns, filepath.Join(root, "*.fpk"))
 	}
 	for _, pat := range patterns {
-		ms, _ := filepath.Glob(pat)
+		ms, _ := hostGlob(pat)
 		for _, p := range ms {
 			if clExcluded(p, cfg) {
 				continue
 			}
-			fi, err := os.Stat(p)
+			fi, err := hostStat(p)
 			if err != nil || fi.IsDir() {
 				continue
 			}
@@ -806,7 +806,7 @@ func clScanResidue() []ClItem {
 	// 2) 应用卸载后剩下的数据目录
 	for _, root := range clRoots() {
 		base := filepath.Join(root, "@appdata")
-		ents, err := os.ReadDir(base)
+		ents, err := hostReadDir(base)
 		if err != nil {
 			continue
 		}
@@ -815,7 +815,7 @@ func clScanResidue() []ClItem {
 			if clExcluded(filepath.Join(base, name), cfg) {
 				continue
 			}
-			if _, err := os.Stat(filepath.Join("/var/apps", name)); err == nil {
+			if _, err := hostStat(filepath.Join("/var/apps", name)); err == nil {
 				continue
 			}
 			p := filepath.Join(base, name)
@@ -929,9 +929,9 @@ func clRun(kind, arg string) (int64, string, error) {
 	switch kind {
 	case "aptcache":
 		before, _ := clPathSize(arg, time.Time{})
-		ms, _ := filepath.Glob(filepath.Join(arg, "*.deb"))
+		ms, _ := hostGlob(filepath.Join(arg, "*.deb"))
 		for _, p := range ms {
-			_ = os.Remove(p)
+			_ = hostRemove(p)
 		}
 		after, _ := clPathSize(arg, time.Time{})
 		return max64(before-after, 0), "已清空 deb 包缓存", nil
@@ -939,10 +939,10 @@ func clRun(kind, arg string) (int64, string, error) {
 	case "tmpfiles":
 		cut := time.Now().AddDate(0, 0, -7)
 		size, _ := clPathSize("/tmp", cut)
-		ents, _ := os.ReadDir("/tmp")
+		ents, _ := hostReadDir("/tmp")
 		for _, e := range ents {
 			p := filepath.Join("/tmp", e.Name())
-			if fi, err := os.Lstat(p); err == nil && fi.ModTime().Before(cut) {
+			if fi, err := hostLstat(p); err == nil && fi.ModTime().Before(cut) {
 				_ = clRemovePath(p)
 			}
 		}
@@ -950,12 +950,12 @@ func clRun(kind, arg string) (int64, string, error) {
 
 	case "varlogs":
 		before, _ := clPathSize(arg, time.Time{})
-		_ = filepath.Walk(arg, func(p string, info os.FileInfo, err error) error {
+		_ = hostWalk(arg, func(p string, info os.FileInfo, err error) error {
 			if err != nil || info == nil || info.IsDir() {
 				return nil
 			}
 			if clRotatedRe.MatchString(filepath.Base(p)) {
-				_ = os.Remove(p)
+				_ = hostRemove(p)
 			}
 			return nil
 		})
@@ -992,7 +992,7 @@ func clRun(kind, arg string) (int64, string, error) {
 		return 0, "已删除镜像 " + clShortID(arg), nil
 
 	case "dockerlogs":
-		fi, err := os.Stat(arg)
+		fi, err := hostStat(arg)
 		if err != nil {
 			return 0, "", err
 		}
@@ -1022,11 +1022,11 @@ func clRun(kind, arg string) (int64, string, error) {
 		return max64(before-after, 0), "已清空回收站 " + arg, nil
 
 	case "fpk":
-		fi, err := os.Stat(arg)
+		fi, err := hostStat(arg)
 		if err != nil {
 			return 0, "", err
 		}
-		if err := os.Remove(arg); err != nil {
+		if err := hostRemove(arg); err != nil {
 			return 0, "", err
 		}
 		return fi.Size(), "已删除安装包 " + filepath.Base(arg), nil
@@ -1047,7 +1047,7 @@ func clRun(kind, arg string) (int64, string, error) {
 			return 0, "已清除残留配置 " + name, nil
 		}
 		before, _ := clPathSize(arg, time.Time{})
-		if err := os.RemoveAll(arg); err != nil {
+		if err := hostRemoveAll(arg); err != nil {
 			return 0, "", fmt.Errorf("删除失败：%s", err.Error())
 		}
 		return before, "已删除残留目录 " + filepath.Base(arg), nil
@@ -1105,7 +1105,7 @@ func clLoadHist() []ClRun {
 	clHistMu.Lock()
 	defer clHistMu.Unlock()
 	var list []ClRun
-	if b, err := os.ReadFile(dataPath("clean_hist.json")); err == nil {
+	if b, err := hostReadFile(dataPath("clean_hist.json")); err == nil {
 		_ = json.Unmarshal(b, &list)
 	}
 	return list
@@ -1115,7 +1115,7 @@ func clAppendHist(r ClRun) {
 	clHistMu.Lock()
 	defer clHistMu.Unlock()
 	var list []ClRun
-	if b, err := os.ReadFile(dataPath("clean_hist.json")); err == nil {
+	if b, err := hostReadFile(dataPath("clean_hist.json")); err == nil {
 		_ = json.Unmarshal(b, &list)
 	}
 	list = append([]ClRun{r}, list...)
@@ -1123,7 +1123,7 @@ func clAppendHist(r ClRun) {
 		list = list[:50]
 	}
 	b, _ := json.MarshalIndent(list, "", " ")
-	_ = os.WriteFile(dataPath("clean_hist.json"), b, 0o644)
+	_ = hostWriteFile(dataPath("clean_hist.json"), b, 0o644)
 }
 
 /* ---------------- 接口 ---------------- */
@@ -1233,7 +1233,7 @@ func apiCleanHistory(w http.ResponseWriter, r *http.Request) {
 		total += x.Freed
 	}
 	if r.URL.Query().Get("clear") == "1" {
-		_ = os.Remove(dataPath("clean_hist.json"))
+		_ = hostRemove(dataPath("clean_hist.json"))
 		list = nil
 		total = 0
 	}

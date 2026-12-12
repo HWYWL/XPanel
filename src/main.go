@@ -44,6 +44,7 @@ func main() {
 	loadNotify()
 	loadSecState()
 	loadSshHosts()
+	loadSrc()
 	initCheckCache()
 	startSampler()
 	startWatcher()
@@ -305,6 +306,12 @@ func registerAPI(mux *http.ServeMux) {
 	h("/api/ssh/host/save", apiSshHostSave)
 	h("/api/ssh/host/delete", apiSshHostDelete)
 	h("/api/ssh/test", apiSshTest)
+
+	// 数据源：看本机，还是 SSH 连到另一台机器上看它
+	h("/api/host", apiHostState)
+	h("/api/host/select", apiHostSelect)
+	h("/api/host/reconnect", apiHostReconnect)
+
 	h("/api/about", apiAbout)
 }
 

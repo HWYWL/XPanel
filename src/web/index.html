@@ -16,6 +16,11 @@
     </div>
     <nav class="sidebar-nav" id="nav"></nav>
     <div class="sidebar-foot">
+      <button class="src-chip" id="srcChip" type="button" data-act="src-pick" title="选择数据源">
+        <span class="src-dot"></span>
+        <span class="src-txt" id="srcName">本机</span>
+        <span class="src-sw">切换</span>
+      </button>
       <div id="ver">v1.0.0</div>
       <div id="footNote">Linux 服务器面板</div>
       <div class="sidebar-acct">
@@ -26,6 +31,7 @@
     </div>
   </aside>
   <div class="content">
+    <div id="srcBanner" class="src-banner" hidden></div>
     <div class="main">
       <div class="content-panel" id="view"></div>
     </div>

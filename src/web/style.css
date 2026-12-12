@@ -194,6 +194,63 @@ button { font-family: inherit; }
 .sidebar-acct .sa-out:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 
 .main { flex: 1; min-width: 0; padding: 0 4px 24px; }
+
+/* ---------- 数据源（本机 / SSH 远端） ---------- */
+.src-chip {
+  width: 100%; display: flex; align-items: center; gap: 7px;
+  appearance: none; border: 1px solid var(--border); background: var(--surface);
+  border-radius: var(--radius-btn); padding: 6px 9px; margin-bottom: 8px;
+  font-size: 12px; color: var(--text-2); cursor: pointer; text-align: left;
+}
+.src-chip:hover { border-color: var(--brand); color: var(--brand); }
+.src-chip .src-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: var(--text-4); box-shadow: 0 0 0 3px rgba(0, 0, 0, .03);
+}
+.src-chip.remote .src-dot { background: var(--brand); }
+.src-chip.bad .src-dot { background: var(--danger); }
+.src-chip .src-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.src-chip.remote .src-txt { color: var(--text); font-weight: 500; }
+.src-chip .src-sw { flex: none; font-size: 11px; color: var(--text-4); }
+
+.src-banner {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin: 0 8px 8px; padding: 7px 12px;
+  font-size: 12px; color: var(--text-2);
+  background: var(--brand-weak); border: 1px solid transparent; border-radius: var(--radius-btn);
+}
+.src-banner.bad { background: var(--danger-weak); color: var(--danger); }
+.src-banner b { font-weight: 600; }
+.src-banner .src-b-ico { display: inline-flex; color: inherit; flex: none; }
+/* 文字块能收缩换行，否则窄屏上它会撑出容器把后半截裁掉 */
+.src-banner .src-b-txt { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* 地址/延迟这类元信息单独一段：桌面接在后面，手机上整段落到第二行 */
+.src-banner .src-b-meta { flex: none; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.src-banner .sp { flex: 1; }
+.src-banner .btn { flex: none; }
+.src-banner[data-act] { cursor: pointer; }
+@media (max-width: 720px) {
+  /* 手机上按钮会把这一行挤爆，整条横幅可点就够了 */
+  .src-banner .btn { display: none; }
+  .src-banner { row-gap: 2px; }
+  .src-banner .src-b-meta { flex: 1 1 100%; padding-left: 21px; }
+}
+
+.src-modal { max-width: 460px; }
+.src-tip { font-size: 12px; color: var(--text-3); line-height: 1.75; margin-bottom: 10px; }
+.src-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow: auto; }
+.src-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  appearance: none; border: 1px solid var(--border); background: var(--card);
+  border-radius: var(--radius-inner); padding: 9px 12px; cursor: pointer; color: var(--text);
+}
+.src-row:hover { border-color: var(--brand); }
+.src-row.on { border-color: var(--brand); background: var(--brand-weak); }
+.src-row-ico { flex: none; display: inline-flex; color: var(--text-3); }
+.src-row.on .src-row-ico { color: var(--brand); }
+.src-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.src-row-main b { font-size: 13px; font-weight: 600; }
+.src-row-main em { font-style: normal; font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .content-panel { padding: 0 8px 18px; }
 
 /* ---------- 页头 ---------- */
@@ -376,6 +433,11 @@ table.tb .num { text-align: right; font-variant-numeric: tabular-nums; }
 .hx-dk b small { font-size: 11px; color: var(--text-3); font-weight: 400; }
 .hx-dk span { font-size: 11px; color: var(--text-3); }
 .hx-dk b.hx-ok { color: var(--success); }
+/* 读不到 Docker 时这一段换成一行说明，不摆四个 0 装正常 */
+.hx-dk-top .hx-dk-note {
+  grid-column: 1 / -1; font-size: 12px; line-height: 1.6; color: var(--text-2);
+  background: var(--surface); border-radius: var(--radius-sm); padding: 9px 11px;
+}
 .hx-stack { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--brand-weak); margin-bottom: 10px; }
 .hx-stack i.s-img { background: var(--brand); }
 .hx-stack i.s-build { background: var(--brand); }
@@ -4958,3 +5020,17 @@ table.tb tbody tr { transition: background-color .14s var(--ease-soft); }
 
 /* 设置页「登录账号」：三个密码框 + 一个按钮，窄屏折行 */
 .st2-pwrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* 终端页里标出「当前数据源」的那台机器 */
+.tm-badge.src { background: var(--brand-weak); color: var(--brand); border-color: transparent; }
+
+/* 移动端「全部功能」抽屉里的数据源入口 */
+.fs-src {
+  width: 100%; margin-top: 14px; display: flex; align-items: center; gap: 8px;
+  appearance: none; border: 1px solid var(--border); background: var(--surface);
+  border-radius: var(--radius-btn); padding: 9px 12px; font-size: 12.5px; color: var(--text-2);
+  cursor: pointer; text-align: left;
+}
+.fs-src-k { color: var(--text-3); }
+.fs-src-v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.fs-src-go { color: var(--brand); font-size: 12px; }

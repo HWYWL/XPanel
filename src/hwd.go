@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,7 +84,7 @@ type HwNic struct {
 }
 
 func readTrim(path string) string {
-	b, err := os.ReadFile(path)
+	b, err := hostReadFile(path)
 	if err != nil {
 		return ""
 	}
@@ -95,7 +94,7 @@ func readTrim(path string) string {
 // cpuPhysCores 物理核心数：同核的兄弟线程共享 thread_siblings_list
 func cpuPhysCores(threads int) int {
 	set := map[string]bool{}
-	paths, _ := filepath.Glob("/sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list")
+	paths, _ := hostGlob("/sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list")
 	for _, p := range paths {
 		if s := readTrim(p); s != "" {
 			set[s] = true
@@ -128,7 +127,7 @@ func hwCPUMhz() float64 {
 		return v
 	}
 	// ARM / 部分内核没有 cpufreq，退到 cpuinfo 的 BogoMIPS 折算（约 2 倍主频）
-	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+	if b, err := hostReadFile("/proc/cpuinfo"); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
 			f := strings.SplitN(line, ":", 2)
 			if len(f) != 2 {
@@ -302,7 +301,7 @@ func hwBIOS() map[string]any {
 func hwSystem() map[string]any {
 	ls := loadAvgSlice()
 	nproc := 0
-	if entries, err := os.ReadDir("/proc"); err == nil {
+	if entries, err := hostReadDir("/proc"); err == nil {
 		for _, e := range entries {
 			if e.IsDir() && isDigits(e.Name()) {
 				nproc++
@@ -351,7 +350,7 @@ func isDigits(s string) bool {
 }
 
 func bootTimeText() string {
-	b, err := os.ReadFile("/proc/stat")
+	b, err := hostReadFile("/proc/stat")
 	if err != nil {
 		return ""
 	}
@@ -367,7 +366,7 @@ func bootTimeText() string {
 }
 
 func hwGPUModel() string {
-	drivers, _ := filepath.Glob("/sys/class/drm/card[0-9]*/device/uevent")
+	drivers, _ := hostGlob("/sys/class/drm/card[0-9]*/device/uevent")
 	for _, p := range drivers {
 		for _, line := range strings.Split(readTrim(p), "\n") {
 			if strings.HasPrefix(line, "DRIVER=") {
@@ -379,7 +378,7 @@ func hwGPUModel() string {
 		}
 	}
 	// ARM 平台常见：/sys/class/misc/mali0 或 device-tree 里的 gpu 节点
-	if _, err := os.Stat("/sys/class/misc/mali0"); err == nil {
+	if _, err := hostStat("/sys/class/misc/mali0"); err == nil {
 		return "Mali GPU（板载）"
 	}
 	if m := readTrim("/sys/firmware/devicetree/base/gpu/compatible"); m != "" {
@@ -401,10 +400,10 @@ func hwNetworks() []HwNic {
 			n.Speed = atoiSafe(strings.Fields(i.Speed)[0])
 		}
 		base := "/sys/class/net/" + i.Name
-		if b, err := os.ReadFile(base + "/mtu"); err == nil {
+		if b, err := hostReadFile(base + "/mtu"); err == nil {
 			n.MTU, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 		}
-		if b, err := os.ReadFile(base + "/duplex"); err == nil {
+		if b, err := hostReadFile(base + "/duplex"); err == nil {
 			n.Duplex = strings.TrimSpace(string(b))
 		}
 		if link, err := os.Readlink(base + "/device/driver"); err == nil {
@@ -414,10 +413,10 @@ func hwNetworks() []HwNic {
 			n.PCI = link[strings.LastIndex(link, "/")+1:]
 			n.Slot = n.PCI
 		}
-		if vendor, err := os.ReadFile(base + "/device/vendor"); err == nil {
+		if vendor, err := hostReadFile(base + "/device/vendor"); err == nil {
 			n.Vendor = strings.TrimSpace(string(vendor))
 		}
-		if dev, err := os.ReadFile(base + "/device/device"); err == nil {
+		if dev, err := hostReadFile(base + "/device/device"); err == nil {
 			n.Model = strings.TrimSpace(string(dev))
 		}
 		kind := ifaceKind(i.Name)
@@ -440,10 +439,10 @@ func hwNetworks() []HwNic {
 // hwSensorSet 读 /sys/class/hwmon：温度、风扇、电压
 func hwSensorSet() HwSensors {
 	s := HwSensors{Fans: []HwFan{}, Temps: []HwTemp{}, Voltages: []HwVolt{}}
-	dirs, _ := filepath.Glob("/sys/class/hwmon/hwmon*")
+	dirs, _ := hostGlob("/sys/class/hwmon/hwmon*")
 	for _, d := range dirs {
 		chip := readTrim(d + "/name")
-		files, err := os.ReadDir(d)
+		files, err := hostReadDir(d)
 		if err != nil {
 			continue
 		}
@@ -507,7 +506,7 @@ func hwTempNamed() []map[string]any {
 		out = append(out, map[string]any{"name": t.Name, "temp": t.Celsius})
 	}
 	if len(out) == 0 {
-		zones, _ := filepath.Glob("/sys/class/thermal/thermal_zone*/temp")
+		zones, _ := hostGlob("/sys/class/thermal/thermal_zone*/temp")
 		for _, z := range zones {
 			v, err := strconv.ParseFloat(readTrim(z), 64)
 			if err != nil || v <= 0 {
@@ -581,7 +580,7 @@ var (
 func hwTrendFile() string { return dataPath("hw-trend.json") }
 
 func loadHwTrend() {
-	b, err := os.ReadFile(hwTrendFile())
+	b, err := hostReadFile(hwTrendFile())
 	if err != nil {
 		return
 	}
@@ -593,7 +592,7 @@ func loadHwTrend() {
 
 func saveHwTrend() {
 	b, _ := json.Marshal(hwTrendCache)
-	_ = os.WriteFile(hwTrendFile(), b, 0o644)
+	_ = hostWriteFile(hwTrendFile(), b, 0o644)
 }
 
 func appendHwSample() {

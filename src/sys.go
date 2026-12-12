@@ -3,8 +3,6 @@ package main
 import (
 	"bufio"
 	"net/http"
-	"os"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -133,7 +131,7 @@ func lastSample() Sample {
 }
 
 func readCPUStat() cpuStat {
-	b, err := os.ReadFile("/proc/stat")
+	b, err := hostReadFile("/proc/stat")
 	if err != nil {
 		return cpuStat{}
 	}
@@ -161,7 +159,7 @@ func cpuPercent(a, b cpuStat) float64 {
 
 func readNetCounters() map[string]netCounters {
 	out := map[string]netCounters{}
-	f, err := os.Open("/proc/net/dev")
+	f, err := hostOpen("/proc/net/dev")
 	if err != nil {
 		return out
 	}
@@ -199,7 +197,7 @@ type MemInfo struct {
 
 func readMemInfo() MemInfo {
 	var m MemInfo
-	f, err := os.Open("/proc/meminfo")
+	f, err := hostOpen("/proc/meminfo")
 	if err != nil {
 		return m
 	}
@@ -233,7 +231,7 @@ func readMemInfo() MemInfo {
 }
 
 func loadAvg1() float64 {
-	b, err := os.ReadFile("/proc/loadavg")
+	b, err := hostReadFile("/proc/loadavg")
 	if err != nil {
 		return 0
 	}
@@ -247,9 +245,9 @@ func loadAvg1() float64 {
 
 func maxTemp() float64 {
 	var max float64
-	zones, _ := filepath.Glob("/sys/class/thermal/thermal_zone*/temp")
+	zones, _ := hostGlob("/sys/class/thermal/thermal_zone*/temp")
 	for _, z := range zones {
-		b, err := os.ReadFile(z)
+		b, err := hostReadFile(z)
 		if err != nil {
 			continue
 		}
@@ -266,7 +264,7 @@ func maxTemp() float64 {
 }
 
 func uptimeText() string {
-	b, err := os.ReadFile("/proc/uptime")
+	b, err := hostReadFile("/proc/uptime")
 	if err != nil {
 		return "—"
 	}
@@ -276,7 +274,7 @@ func uptimeText() string {
 }
 
 func uptimeSeconds() int64 {
-	b, err := os.ReadFile("/proc/uptime")
+	b, err := hostReadFile("/proc/uptime")
 	if err != nil {
 		return 0
 	}
@@ -300,13 +298,10 @@ func durationText(d time.Duration) string {
 	return sb.String()
 }
 
-func hostname() string {
-	h, _ := os.Hostname()
-	return h
-}
+func hostname() string { return srcHostname() }
 
 func osPrettyName() string {
-	b, err := os.ReadFile("/etc/os-release")
+	b, err := hostReadFile("/etc/os-release")
 	if err != nil {
 		return "Linux"
 	}
@@ -319,7 +314,7 @@ func osPrettyName() string {
 }
 
 func kernelRelease() string {
-	b, err := os.ReadFile("/proc/sys/kernel/osrelease")
+	b, err := hostReadFile("/proc/sys/kernel/osrelease")
 	if err != nil {
 		return "—"
 	}
@@ -327,7 +322,7 @@ func kernelRelease() string {
 }
 
 func cpuModel() string {
-	b, err := os.ReadFile("/proc/cpuinfo")
+	b, err := hostReadFile("/proc/cpuinfo")
 	if err != nil {
 		return "—"
 	}
@@ -348,7 +343,7 @@ func cpuModel() string {
 }
 
 func cpuCores() int {
-	b, err := os.ReadFile("/proc/cpuinfo")
+	b, err := hostReadFile("/proc/cpuinfo")
 	if err != nil {
 		return 0
 	}
@@ -417,58 +412,11 @@ func topProcs(limit int) []ProcRow {
 	}
 	mem := readMemInfo()
 	rows := make([]ProcRow, 0, 64)
-	entries, _ := os.ReadDir("/proc")
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		base := "/proc/" + e.Name()
-		status, err := os.ReadFile(base + "/status")
-		if err != nil {
-			continue
-		}
-		p := ProcRow{PID: pid}
-		for _, line := range strings.Split(string(status), "\n") {
-			switch {
-			case strings.HasPrefix(line, "Name:"):
-				p.Comm = strings.TrimSpace(strings.TrimPrefix(line, "Name:"))
-			case strings.HasPrefix(line, "State:"):
-				p.State = strings.TrimSpace(strings.TrimPrefix(line, "State:"))
-			case strings.HasPrefix(line, "VmRSS:"):
-				f := strings.Fields(line)
-				if len(f) >= 2 {
-					v, _ := strconv.ParseUint(f[1], 10, 64)
-					p.MemRSS = v * 1024
-				}
-			case strings.HasPrefix(line, "Uid:"):
-				f := strings.Fields(line)
-				if len(f) >= 2 {
-					p.User = userName(f[1])
-				}
-			}
-		}
-		if p.Comm == "" {
-			continue
-		}
-		// 父进程 / 线程数 / 累计 CPU / 启动时刻：服务进程页要显示「已运行」和详情
-		if b, err := os.ReadFile(base + "/stat"); err == nil {
-			s := string(b)
-			if i := strings.LastIndex(s, ")"); i > 0 {
-				f := strings.Fields(s[i+1:])
-				// f[0]=state f[1]=ppid f[11]=utime f[12]=stime f[17]=num_threads f[19]=starttime
-				if len(f) > 19 {
-					p.PPID, _ = strconv.Atoi(f[1])
-					u, _ := strconv.ParseUint(f[11], 10, 64)
-					st, _ := strconv.ParseUint(f[12], 10, 64)
-					p.CPUTick = u + st
-					p.Threads, _ = strconv.Atoi(f[17])
-					p.Start, _ = strconv.ParseUint(f[19], 10, 64)
-				}
-			}
+	for pid, r := range procDump() {
+		p := ProcRow{
+			PID: pid, Comm: r.Name, State: r.State, Args: r.Args, User: r.User,
+			PPID: r.PPID, CPUTick: r.CPUTick, Threads: r.Threads, Start: r.Start,
+			MemRSS: r.RSSKB * 1024,
 		}
 		if v, okp := rates[pid]; okp {
 			p.CPU = v
@@ -476,12 +424,8 @@ func topProcs(limit int) []ProcRow {
 		if mem.Total > 0 {
 			p.MemPct = round2(float64(p.MemRSS) / float64(mem.Total) * 100)
 		}
-		if cl, err := os.ReadFile(base + "/cmdline"); err == nil {
-			args := strings.ReplaceAll(strings.TrimRight(string(cl), "\x00"), "\x00", " ")
-			if len(args) > 300 {
-				args = args[:300] + "…"
-			}
-			p.Args = args
+		if len(p.Args) > 300 {
+			p.Args = p.Args[:300] + "…"
 		}
 		if p.State == "Z" {
 			continue
@@ -500,19 +444,42 @@ func topProcs(limit int) []ProcRow {
 	return rows
 }
 
+// readProcJiffies 读所有进程的 CPU 累计时间。
+// 本机是几百次读文件，远端若是逐个文件走 SFTP，光采样就要好几秒，
+// 所以远端合并成一条命令（cat /proc/[0-9]*/stat），一次取回。
 func readProcJiffies() map[int]uint64 {
+	return parseProcJiffies(procStatDump())
+}
+
+// procStatDump 一堆 /proc/<pid>/stat 的拼接，每行一条
+func procStatDump() string {
+	if !srcIsRemote() {
+		return readLocalProcJiffies()
+	}
+	ctx, cancel := contextWithTimeout(8 * time.Second)
+	defer cancel()
+	out, _, err := srcExec(ctx, remotePathPrefix+`cat /proc/[0-9]*/stat 2>/dev/null`)
+	if err != nil && out == "" {
+		return ""
+	}
+	return out
+}
+
+func parseProcJiffies(dump string) map[int]uint64 {
 	out := map[int]uint64{}
-	entries, _ := os.ReadDir("/proc")
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
+	for _, s := range strings.Split(dump, "\n") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		sp := strings.IndexByte(s, ' ')
+		if sp <= 0 {
+			continue
+		}
+		pid, err := strconv.Atoi(s[:sp])
 		if err != nil {
 			continue
 		}
-		b, err := os.ReadFile("/proc/" + e.Name() + "/stat")
-		if err != nil {
-			continue
-		}
-		s := string(b)
 		i := strings.LastIndex(s, ")")
 		if i < 0 {
 			continue
@@ -537,7 +504,7 @@ func userName(uid string) string {
 	if v, okp := userCache[uid]; okp {
 		return v
 	}
-	b, err := os.ReadFile("/etc/passwd")
+	b, err := hostReadFile("/etc/passwd")
 	name := uid
 	if err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
@@ -750,7 +717,7 @@ func buildOverview() OverviewResp {
 }
 
 func loadAvgSlice() []float64 {
-	b, err := os.ReadFile("/proc/loadavg")
+	b, err := hostReadFile("/proc/loadavg")
 	if err != nil {
 		return []float64{0, 0, 0}
 	}
@@ -764,10 +731,10 @@ func loadAvgSlice() []float64 {
 }
 
 func cpuFreq() float64 {
-	paths, _ := filepath.Glob("/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq")
+	paths, _ := hostGlob("/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq")
 	var max float64
 	for _, p := range paths {
-		b, err := os.ReadFile(p)
+		b, err := hostReadFile(p)
 		if err != nil {
 			continue
 		}
@@ -780,6 +747,9 @@ func cpuFreq() float64 {
 }
 
 func archName() string {
+	if srcIsRemote() {
+		return srcArch()
+	}
 	switch runtime.GOARCH {
 	case "arm64":
 		return "aarch64"
@@ -801,7 +771,7 @@ var armParts = map[string]string{
 }
 
 func cpuModelFromParts() string {
-	b, err := os.ReadFile("/proc/cpuinfo")
+	b, err := hostReadFile("/proc/cpuinfo")
 	if err != nil {
 		return ""
 	}
@@ -824,7 +794,7 @@ func cpuModelFromParts() string {
 
 func boardName() string {
 	for _, p := range []string{"/sys/firmware/devicetree/base/model", "/sys/class/dmi/id/product_name"} {
-		b, err := os.ReadFile(p)
+		b, err := hostReadFile(p)
 		if err == nil {
 			s := strings.Trim(string(b), "\x00\n ")
 			if s != "" {

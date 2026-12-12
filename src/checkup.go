@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -408,7 +407,7 @@ func checkupResult() CheckupResult {
 // nopasswdRules 读取 sudoers 里所有含 NOPASSWD 的有效行。
 func nopasswdRules() []string {
 	files := []string{"/etc/sudoers"}
-	if ents, err := os.ReadDir("/etc/sudoers.d"); err == nil {
+	if ents, err := hostReadDir("/etc/sudoers.d"); err == nil {
 		for _, e := range ents {
 			if e.IsDir() {
 				continue
@@ -418,7 +417,7 @@ func nopasswdRules() []string {
 	}
 	var out []string
 	for _, f := range files {
-		b, err := os.ReadFile(f)
+		b, err := hostReadFile(f)
 		if err != nil {
 			continue
 		}
@@ -437,7 +436,7 @@ func nopasswdRules() []string {
 
 // hasRaid 判断是否存在 md RAID 或 zfs 冗余池。
 func hasRaid() bool {
-	if b, err := os.ReadFile("/proc/mdstat"); err == nil {
+	if b, err := hostReadFile("/proc/mdstat"); err == nil {
 		s := string(b)
 		if strings.Contains(s, "raid1") || strings.Contains(s, "raid5") ||
 			strings.Contains(s, "raid6") || strings.Contains(s, "raid10") {
@@ -465,19 +464,19 @@ func hasBackupTask() bool {
 	if out, _ := runCmd("systemctl", "list-timers", "--all", "--no-pager", "--no-legend"); check(out) {
 		return true
 	}
-	if b, err := os.ReadFile("/etc/crontab"); err == nil && check(string(b)) {
+	if b, err := hostReadFile("/etc/crontab"); err == nil && check(string(b)) {
 		return true
 	}
-	if ents, err := os.ReadDir("/etc/cron.d"); err == nil {
+	if ents, err := hostReadDir("/etc/cron.d"); err == nil {
 		for _, e := range ents {
-			if b, err := os.ReadFile("/etc/cron.d/" + e.Name()); err == nil && check(string(b)) {
+			if b, err := hostReadFile("/etc/cron.d/" + e.Name()); err == nil && check(string(b)) {
 				return true
 			}
 		}
 	}
-	if ents, err := os.ReadDir("/var/spool/cron/crontabs"); err == nil {
+	if ents, err := hostReadDir("/var/spool/cron/crontabs"); err == nil {
 		for _, e := range ents {
-			if b, err := os.ReadFile("/var/spool/cron/crontabs/" + e.Name()); err == nil && check(string(b)) {
+			if b, err := hostReadFile("/var/spool/cron/crontabs/" + e.Name()); err == nil && check(string(b)) {
 				return true
 			}
 		}
@@ -534,9 +533,9 @@ func apiCheckupRun(w http.ResponseWriter, r *http.Request) {
 
 func persistCheck(res *CheckupResult) {
 	b, _ := json.MarshalIndent(res, "", "  ")
-	_ = os.WriteFile(dataPath("checkup.json"), b, 0o644)
+	_ = hostWriteFile(dataPath("checkup.json"), b, 0o644)
 	var hist []CheckupSummary
-	if hb, err := os.ReadFile(dataPath("checkup_history.json")); err == nil {
+	if hb, err := hostReadFile(dataPath("checkup_history.json")); err == nil {
 		_ = json.Unmarshal(hb, &hist)
 	}
 	hist = append([]CheckupSummary{{Score: res.Score, Level: res.Level, Time: res.Time,
@@ -545,19 +544,19 @@ func persistCheck(res *CheckupResult) {
 		hist = hist[:30]
 	}
 	hb, _ := json.MarshalIndent(hist, "", "  ")
-	_ = os.WriteFile(dataPath("checkup_history.json"), hb, 0o644)
+	_ = hostWriteFile(dataPath("checkup_history.json"), hb, 0o644)
 }
 
 func checkHistory() []CheckupSummary {
 	var hist []CheckupSummary
-	if hb, err := os.ReadFile(dataPath("checkup_history.json")); err == nil {
+	if hb, err := hostReadFile(dataPath("checkup_history.json")); err == nil {
 		_ = json.Unmarshal(hb, &hist)
 	}
 	return hist
 }
 
 func initCheckCache() {
-	if b, err := os.ReadFile(dataPath("checkup.json")); err == nil {
+	if b, err := hostReadFile(dataPath("checkup.json")); err == nil {
 		var res CheckupResult
 		if json.Unmarshal(b, &res) == nil {
 			lastCheck = &res
@@ -595,17 +594,8 @@ func upgradableCount() int {
 }
 
 func zombieCount() int {
-	entries, _ := os.ReadDir("/proc")
 	n := 0
-	for _, e := range entries {
-		if _, err := strconv.Atoi(e.Name()); err != nil {
-			continue
-		}
-		b, err := os.ReadFile("/proc/" + e.Name() + "/stat")
-		if err != nil {
-			continue
-		}
-		s := string(b)
+	for _, s := range strings.Split(procStatDump(), "\n") {
 		if i := strings.LastIndex(s, ")"); i > 0 {
 			f := strings.Fields(s[i+1:])
 			if len(f) > 0 && f[0] == "Z" {

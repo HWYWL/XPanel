@@ -119,7 +119,7 @@ var (
 )
 
 func loadSecState() {
-	b, err := os.ReadFile(dataPath("security.json"))
+	b, err := hostReadFile(dataPath("security.json"))
 	if err != nil {
 		return
 	}
@@ -149,7 +149,7 @@ func pruneQuarantineLocked() bool {
 		if q.Safe == "" {
 			continue
 		}
-		if _, err := os.Stat(q.Safe); err != nil {
+		if _, err := hostStat(q.Safe); err != nil {
 			continue
 		}
 		keep = append(keep, q)
@@ -168,7 +168,7 @@ func pruneFindingsLocked() bool {
 	}
 	keep := make([]QFile, 0, len(secState.Findings))
 	for _, f := range secState.Findings {
-		if _, err := os.Stat(f.Path); err != nil {
+		if _, err := hostStat(f.Path); err != nil {
 			continue
 		}
 		keep = append(keep, f)
@@ -184,7 +184,7 @@ func saveSecState() {
 	secMu.Lock()
 	b, _ := json.MarshalIndent(secState, "", "  ")
 	secMu.Unlock()
-	_ = os.WriteFile(dataPath("security.json"), b, 0o600)
+	_ = hostWriteFile(dataPath("security.json"), b, 0o600)
 }
 
 func secSnapshotState() secStateT {
@@ -208,7 +208,7 @@ func failedLoginsRaw() int {
 	files := []string{"/var/log/auth.log", "/var/log/secure", "/var/log/auth.log.1"}
 	n := 0
 	for _, f := range files {
-		b, err := os.ReadFile(f)
+		b, err := hostReadFile(f)
 		if err != nil {
 			continue
 		}
@@ -256,7 +256,7 @@ func bannedIPs() int {
 }
 
 func nfsWildcardExports() []string {
-	b, err := os.ReadFile("/etc/exports")
+	b, err := hostReadFile("/etc/exports")
 	if err != nil {
 		return nil
 	}
@@ -504,9 +504,9 @@ func authKeysFingerprint() (int, string) {
 	n := 0
 	var sb strings.Builder
 	for _, p := range []string{"/root/.ssh/authorized_keys", "/home/*/.ssh/authorized_keys"} {
-		ms, _ := filepath.Glob(p)
+		ms, _ := hostGlob(p)
 		for _, m := range ms {
-			b, err := os.ReadFile(m)
+			b, err := hostReadFile(m)
 			if err != nil {
 				continue
 			}
@@ -658,7 +658,7 @@ func runTimelineCheck() []TLEntry {
 
 func saveSecStateLocked() {
 	b, _ := json.MarshalIndent(secState, "", "  ")
-	_ = os.WriteFile(dataPath("security.json"), b, 0o600)
+	_ = hostWriteFile(dataPath("security.json"), b, 0o600)
 }
 
 func dayLabel(t time.Time) string {
@@ -950,7 +950,7 @@ func checkFileRule(path string, fi os.FileInfo, deep bool) (rule, level string, 
 	if !codeExt[strings.ToLower(filepath.Ext(base))] && fi.Size() > 1<<20 {
 		return "", "", false
 	}
-	f, err := os.Open(path)
+	f, err := hostOpen(path)
 	if err != nil {
 		return "", "", false
 	}
@@ -999,7 +999,7 @@ func runScan(roots []string, maxFiles int) ([]QFile, int, int) {
 	var found []QFile
 	files, dirs := 0, 0
 	for _, root := range roots {
-		filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		hostWalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}
@@ -1114,7 +1114,7 @@ func apiSecScanRun(w http.ResponseWriter, r *http.Request) {
 
 func quarantineDir() string {
 	p := dataPath("quarantine")
-	_ = os.MkdirAll(p, 0o700)
+	_ = hostMkdirAll(p, 0o700)
 	return p
 }
 
@@ -1124,7 +1124,7 @@ func moveInto(p string) (string, error) {
 		_ = os.Chmod(dst, 0o600)
 		return dst, nil
 	}
-	src, err := os.Open(p)
+	src, err := hostOpen(p)
 	if err != nil {
 		return "", err
 	}
@@ -1138,7 +1138,7 @@ func moveInto(p string) (string, error) {
 		return "", err
 	}
 	out.Close()
-	_ = os.Remove(p)
+	_ = hostRemove(p)
 	return dst, nil
 }
 
@@ -1196,7 +1196,7 @@ func apiSecQuarantine(w http.ResponseWriter, r *http.Request) {
 	case "delete":
 		for i, f := range secState.Quarantine {
 			if f.ID == id {
-				_ = os.Remove(f.Safe)
+				_ = hostRemove(f.Safe)
 				secState.Quarantine = append(secState.Quarantine[:i], secState.Quarantine[i+1:]...)
 				saveSecStateLocked()
 				ok(w, map[string]any{"deleted": id})
@@ -1255,7 +1255,7 @@ func watchPass(c RealtimeConf) int {
 	cut := time.Now().Add(-20 * time.Second)
 	hits := 0
 	for _, root := range c.Spaces {
-		if _, err := os.Stat(root); err != nil {
+		if _, err := hostStat(root); err != nil {
 			continue
 		}
 		skip := map[string]bool{}
@@ -1263,7 +1263,7 @@ func watchPass(c RealtimeConf) int {
 			skip[filepath.Clean(ex)] = true
 		}
 		files := 0
-		filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		hostWalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}

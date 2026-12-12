@@ -1,16 +1,15 @@
 package main
 
 import (
-	"os"
 	"strconv"
 	"strings"
 )
 
 func cpuCache() string {
-	paths, _ := os.ReadDir("/sys/devices/system/cpu/cpu0/cache")
+	paths, _ := hostReadDir("/sys/devices/system/cpu/cpu0/cache")
 	var size uint64
 	for _, p := range paths {
-		b, err := os.ReadFile("/sys/devices/system/cpu/cpu0/cache/" + p.Name() + "/size")
+		b, err := hostReadFile("/sys/devices/system/cpu/cpu0/cache/" + p.Name() + "/size")
 		if err != nil {
 			continue
 		}
@@ -32,10 +31,10 @@ func cpuCache() string {
 }
 
 func cpuMaxFreq() float64 {
-	paths, _ := os.ReadDir("/sys/devices/system/cpu/cpu0/cpufreq")
+	paths, _ := hostReadDir("/sys/devices/system/cpu/cpu0/cpufreq")
 	for _, p := range paths {
 		if p.Name() == "cpuinfo_max_freq" {
-			b, err := os.ReadFile("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
+			b, err := hostReadFile("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
 			if err == nil {
 				if v, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64); err == nil {
 					return round2(v / 1000)

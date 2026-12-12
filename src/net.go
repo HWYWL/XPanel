@@ -40,7 +40,7 @@ var (
 )
 
 func interfaces() []Iface {
-	entries, _ := os.ReadDir("/sys/class/net")
+	entries, _ := hostReadDir("/sys/class/net")
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		names = append(names, e.Name())
@@ -84,18 +84,18 @@ func interfaces() []Iface {
 		}
 		ifi := Iface{Name: name, Kind: ifaceKind(name)}
 		base := "/sys/class/net/" + name
-		if b, err := os.ReadFile(base + "/address"); err == nil {
+		if b, err := hostReadFile(base + "/address"); err == nil {
 			ifi.MAC = strings.TrimSpace(string(b))
 		}
-		if b, err := os.ReadFile(base + "/operstate"); err == nil {
+		if b, err := hostReadFile(base + "/operstate"); err == nil {
 			ifi.State = strings.TrimSpace(string(b))
 		}
-		if b, err := os.ReadFile(base + "/speed"); err == nil {
+		if b, err := hostReadFile(base + "/speed"); err == nil {
 			if v, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil && v > 0 {
 				ifi.Speed = strconv.FormatInt(v, 10) + " Mb/s"
 			}
 		}
-		if b, err := os.ReadFile(base + "/master"); err == nil || true {
+		if b, err := hostReadFile(base + "/master"); err == nil || true {
 			_ = b
 		}
 		if link, err := os.Readlink(base + "/master"); err == nil {
@@ -160,9 +160,9 @@ type Port struct {
 }
 
 func listeningPorts() []Port {
-	out, err := exec.Command("ss", "-lntupH").Output()
+	out, err := hostCommand("ss", "-lntupH").Output()
 	if err != nil {
-		out, err = exec.Command("ss", "-lntuH").Output()
+		out, err = hostCommand("ss", "-lntuH").Output()
 		if err != nil {
 			return nil
 		}
@@ -220,7 +220,7 @@ type Conn struct {
 }
 
 func establishedConns() []Conn {
-	out, err := exec.Command("ss", "-tnpH", "state", "established").Output()
+	out, err := hostCommand("ss", "-tnpH", "state", "established").Output()
 	if err != nil {
 		return nil
 	}
@@ -247,7 +247,7 @@ func establishedConns() []Conn {
 }
 
 func defaultGateway() string {
-	b, err := os.ReadFile("/proc/net/route")
+	b, err := hostReadFile("/proc/net/route")
 	if err != nil {
 		return "—"
 	}
@@ -268,7 +268,7 @@ func defaultGateway() string {
 }
 
 func dnsServers() []string {
-	b, err := os.ReadFile("/etc/resolv.conf")
+	b, err := hostReadFile("/etc/resolv.conf")
 	if err != nil {
 		return nil
 	}
@@ -449,7 +449,7 @@ func apiNetdiag(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextWithTimeout(20 * time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, cmdName, args...).CombinedOutput()
+	out, err := hostCommandContext(ctx, cmdName, args...).CombinedOutput()
 	el := time.Since(start).Round(time.Millisecond).String()
 	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
 	res := DiagResult{OK: err == nil, Title: cmdName + " " + target, Lines: lines, Elapsed: el}

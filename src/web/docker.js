@@ -150,13 +150,19 @@ async function dkTick() {
 }
 
 function dkSubText(d) {
-  const o = dkmState().data.overview;
+  const st = dkmState();
+  const o = st.data.overview;
   if (o && o.info) {
     const total = (o.info && o.info.containers) || (d && d.total) || 0;
     const running = (o.state && o.state.running) || (d && d.running) || 0;
     return `Engine ${o.info.version} · ${running}/${total} 运行 · ${o.info.images} 镜像`;
   }
-  if (d) return `${d.running}/${d.total} 容器运行中`;
+  // 读不到 Docker 时不要显示 "undefined/undefined 容器运行中"
+  if (o && !o.available) {
+    const s = o.dk_state || '';
+    return s === 'none' ? '没有安装 Docker' : s === 'deny' ? '当前账号没有 docker.sock 权限' : 'Docker 没有在运行';
+  }
+  if (d && d.total !== undefined) return `${d.running || 0}/${d.total || 0} 容器运行中`;
   return '';
 }
 
@@ -203,7 +209,7 @@ function dkPaint() {
 function dkOverview(st) {
   const d = st.data.overview;
   if (!d) return '<div class="card"><div class="empty">正在读取 Docker 概览…</div></div>';
-  if (!d.available) return dkNoDocker();
+  if (!d.available) return dkNoDocker(d);
   const info = d.info || {};
   const stt = d.state || {};
   const df = d.df || {};
@@ -334,9 +340,14 @@ function dkOverview(st) {
     </div>`;
 }
 
-function dkNoDocker() {
-  return `<div class="card"><div class="row">${ico('alert', 16)}<b>没有检测到 Docker</b></div>
-    <div class="tiny muted" style="margin-top:8px">Docker 服务没有运行，或当前进程没有 docker.sock 权限。</div></div>`;
+function dkNoDocker(d) {
+  const st = (d && (d.dk_state || (typeof d.state === 'string' ? d.state : ''))) || '';
+  const msg = (d && d.error) || 'Docker 服务没有运行，或当前账号没有 docker.sock 权限。';
+  const head = st === 'none' ? '这台机器上没有装 Docker'
+    : st === 'deny' ? '当前账号读不到 Docker'
+      : 'Docker 没有在运行';
+  return `<div class="card"><div class="row">${ico('alert', 16)}<b>${head}</b></div>
+    <div class="tiny muted" style="margin-top:8px">${esc(msg)}</div></div>`;
 }
 
 function dkPaintOverviewNums() {
@@ -392,7 +403,7 @@ function dkNetHtml(c) {
 function dkContainers(st) {
   const d = st.data.containers;
   if (!d) return '<div class="card"><div class="empty">正在读取容器…</div></div>';
-  if (!d.available) return dkNoDocker();
+  if (!d.available) return dkNoDocker(d);
   const list = (d.containers || []).filter((c) => {
     if (st.filter === 'running' && c.state !== 'running') return false;
     if (st.filter === 'stopped' && (c.state === 'running' || c.state === 'paused')) return false;

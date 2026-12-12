@@ -150,6 +150,13 @@ type ttlSlice[T any] struct {
 	fn  func() []T
 }
 
+// reset 切数据源时用：上一台机器的列表不能拿来当缓存
+func (c *ttlSlice[T]) reset() {
+	c.mu.Lock()
+	c.val, c.at, c.has = nil, time.Time{}, false
+	c.mu.Unlock()
+}
+
 func (c *ttlSlice[T]) get() []T {
 	c.mu.Lock()
 	if c.has && time.Since(c.at) < c.ttl {

@@ -11,8 +11,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,7 +104,7 @@ func ndLoad() {
 		return
 	}
 	ndReady = true
-	b, err := os.ReadFile(dataPath("nd_reach.json"))
+	b, err := hostReadFile(dataPath("nd_reach.json"))
 	if err != nil {
 		return
 	}
@@ -125,7 +123,7 @@ func ndLoad() {
 
 func ndSave() {
 	b, _ := json.MarshalIndent(ndStore{Hist: ndHist, LastAt: ndLastAt.Unix(), Fix: ndFix}, "", "  ")
-	_ = os.WriteFile(dataPath("nd_reach.json"), b, 0644)
+	_ = hostWriteFile(dataPath("nd_reach.json"), b, 0644)
 }
 
 // ndProbe 测一个站点：先解析域名，再连端口，都带上耗时
@@ -412,7 +410,7 @@ func ndHostsCut(text string) string {
 func ndHostsPath() string { return "/etc/hosts" }
 
 func ndHostsBlock() string {
-	b, err := os.ReadFile(ndHostsPath())
+	b, err := hostReadFile(ndHostsPath())
 	if err != nil {
 		return ""
 	}
@@ -455,7 +453,7 @@ func apiNDReachFix(w http.ResponseWriter, r *http.Request) {
 		Action string `json:"action"` // apply | revert
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	old, _ := os.ReadFile(ndHostsPath())
+	old, _ := hostReadFile(ndHostsPath())
 	text := string(old)
 	// 先摘掉旧标记块（含改名前的老标记）
 	text = ndHostsCut(text)
@@ -475,7 +473,7 @@ func apiNDReachFix(w http.ResponseWriter, r *http.Request) {
 		}
 		text = strings.TrimRight(text, "\n") + "\n" + ndHostsMark + "\n" + strings.Join(lines, "\n") + "\n" + ndHostsEnd + "\n"
 	}
-	_ = os.WriteFile(ndHostsPath(), []byte(text), 0644)
+	_ = hostWriteFile(ndHostsPath(), []byte(text), 0644)
 	ndMu.Lock()
 	ndFix.Enabled = body.Action == "apply"
 	ndMu.Unlock()
@@ -538,7 +536,7 @@ func spdLoad() {
 		return
 	}
 	spdReady = true
-	b, err := os.ReadFile(dataPath("nd_speed.json"))
+	b, err := hostReadFile(dataPath("nd_speed.json"))
 	if err == nil {
 		_ = json.Unmarshal(b, &spdStore)
 	}
@@ -557,7 +555,7 @@ func spdLoad() {
 
 func spdSave() {
 	b, _ := json.MarshalIndent(spdStore, "", "  ")
-	_ = os.WriteFile(dataPath("nd_speed.json"), b, 0644)
+	_ = hostWriteFile(dataPath("nd_speed.json"), b, 0644)
 }
 
 // 测速源：优先国内 CDN，退而求其次用 Cloudflare
@@ -611,7 +609,7 @@ func ndLinkInfo() map[string]any {
 // ndIfaceSpeed OVS / 网桥这类虚拟网卡读不到协商速率，退回去看物理口
 func ndIfaceSpeed(dev string) int {
 	try := func(n string) int {
-		b, err := os.ReadFile("/sys/class/net/" + n + "/speed")
+		b, err := hostReadFile("/sys/class/net/" + n + "/speed")
 		if err != nil {
 			return 0
 		}
@@ -629,7 +627,7 @@ func ndIfaceSpeed(dev string) int {
 			return v
 		}
 	}
-	ents, _ := os.ReadDir("/sys/class/net")
+	ents, _ := hostReadDir("/sys/class/net")
 	for _, e := range ents {
 		n := e.Name()
 		if !strings.HasPrefix(n, "eth") {
@@ -643,7 +641,7 @@ func ndIfaceSpeed(dev string) int {
 }
 
 func ndDefaultIface() string {
-	b, err := os.ReadFile("/proc/net/route")
+	b, err := hostReadFile("/proc/net/route")
 	if err != nil {
 		return "eth0"
 	}
@@ -1032,7 +1030,7 @@ func tfLoad() {
 		return
 	}
 	tfReady = true
-	b, err := os.ReadFile(dataPath("nd_traffic.json"))
+	b, err := hostReadFile(dataPath("nd_traffic.json"))
 	if err == nil {
 		_ = json.Unmarshal(b, &tfStore)
 	}
@@ -1057,7 +1055,7 @@ func tfLoad() {
 
 func tfSave() {
 	b, _ := json.MarshalIndent(tfStore, "", "  ")
-	_ = os.WriteFile(dataPath("nd_traffic.json"), b, 0644)
+	_ = hostWriteFile(dataPath("nd_traffic.json"), b, 0644)
 }
 
 func apiNDTraffic(w http.ResponseWriter, r *http.Request) {
@@ -1169,14 +1167,14 @@ func tfSample() {
 // ndIfCounters 读每个物理网卡的累计收发字节
 func ndIfCounters() map[string][2]uint64 {
 	out := map[string][2]uint64{}
-	ents, _ := os.ReadDir("/sys/class/net")
+	ents, _ := hostReadDir("/sys/class/net")
 	for _, e := range ents {
 		n := e.Name()
 		if n == "lo" || strings.HasPrefix(n, "docker") || strings.HasPrefix(n, "br-") || strings.HasPrefix(n, "veth") {
 			continue
 		}
-		tx, err1 := os.ReadFile("/sys/class/net/" + n + "/statistics/tx_bytes")
-		rx, err2 := os.ReadFile("/sys/class/net/" + n + "/statistics/rx_bytes")
+		tx, err1 := hostReadFile("/sys/class/net/" + n + "/statistics/tx_bytes")
+		rx, err2 := hostReadFile("/sys/class/net/" + n + "/statistics/rx_bytes")
 		if err1 != nil || err2 != nil {
 			continue
 		}
@@ -1245,7 +1243,7 @@ func apiNDTrace(w http.ResponseWriter, r *http.Request) {
 	if tool == "tracepath" {
 		args = []string{"-n", "-m", strconv.Itoa(max), host}
 	}
-	out, err := exec.CommandContext(ctx, tool, args...).CombinedOutput()
+	out, err := hostCommandContext(ctx, tool, args...).CombinedOutput()
 	hops := ndParseTrace(string(out))
 	res := map[string]any{"host": host, "tool": tool, "hops": hops}
 	if err != nil && len(hops) == 0 {
@@ -1515,7 +1513,7 @@ func ndIPv6(w http.ResponseWriter, host string) {
 		lines = append(lines, "IPv6 出网：不通（"+err.Error()+"）")
 	}
 	mtu := 0
-	if b, err := os.ReadFile("/sys/class/net/" + ndDefaultIface() + "/mtu"); err == nil {
+	if b, err := hostReadFile("/sys/class/net/" + ndDefaultIface() + "/mtu"); err == nil {
 		mtu, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 	}
 	if mtu > 0 {
@@ -1636,7 +1634,7 @@ func ndScanLan() {
 	time.Sleep(300 * time.Millisecond)
 
 	seen := map[string]NDDevice{}
-	if b, err := os.ReadFile("/proc/net/arp"); err == nil {
+	if b, err := hostReadFile("/proc/net/arp"); err == nil {
 		for _, line := range strings.Split(string(b), "\n")[1:] {
 			f := strings.Fields(line)
 			if len(f) < 6 {

@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,7 +57,7 @@ func defaultPowerCfg() PowerCfg {
 
 func loadPowerCfg() {
 	c := defaultPowerCfg()
-	if b, err := os.ReadFile(dataPath("hw-power.json")); err == nil {
+	if b, err := hostReadFile(dataPath("hw-power.json")); err == nil {
 		_ = json.Unmarshal(b, &c)
 	}
 	if len(c.Tiers) == 0 {
@@ -72,7 +71,7 @@ func loadPowerCfg() {
 
 func savePowerCfg() {
 	b, _ := json.Marshal(powerCfg)
-	_ = os.WriteFile(dataPath("hw-power.json"), b, 0o644)
+	_ = hostWriteFile(dataPath("hw-power.json"), b, 0o644)
 }
 
 // powerModel 平台系数：ARM / 低功耗 x86 / 桌面 x86 的待机与满载差别很大，
@@ -95,12 +94,12 @@ func powerModel() (model, label string, idle, full, base float64) {
 }
 
 func envHasRAPL() bool {
-	_, err := os.Stat("/sys/class/powercap/intel-rapl:0/energy_uj")
+	_, err := hostStat("/sys/class/powercap/intel-rapl:0/energy_uj")
 	return err == nil
 }
 
 func raplEnergy() uint64 {
-	b, err := os.ReadFile("/sys/class/powercap/intel-rapl:0/energy_uj")
+	b, err := hostReadFile("/sys/class/powercap/intel-rapl:0/energy_uj")
 	if err != nil {
 		return 0
 	}
@@ -110,7 +109,7 @@ func raplEnergy() uint64 {
 
 // diskPowerStats 机械盘与固态盘的功耗差别很大：这里只统计整盘（不含分区）
 func diskPowerStats() (total, spinning int) {
-	entries, _ := os.ReadDir("/sys/block")
+	entries, _ := hostReadDir("/sys/block")
 	for _, e := range entries {
 		n := e.Name()
 		if strings.HasPrefix(n, "loop") || strings.HasPrefix(n, "ram") || strings.HasPrefix(n, "zram") ||

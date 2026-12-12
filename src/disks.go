@@ -3,12 +3,10 @@ package main
 import (
 	"bufio"
 	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 type DiskUsage struct {
@@ -43,12 +41,14 @@ var realFS = map[string]bool{
 }
 
 func diskUsages() []DiskUsage {
-	f, err := os.Open("/proc/mounts")
+	f, err := hostOpen("/proc/mounts")
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
 	var out []DiskUsage
+	type cand struct{ dev, mount, fstype string }
+	var cands []cand
 	seen := map[string]bool{}
 	seenDev := map[string]string{}
 	sc := bufio.NewScanner(f)
@@ -66,36 +66,43 @@ func diskUsages() []DiskUsage {
 			strings.HasPrefix(mount, plat.DockerDir+"/") {
 			continue
 		}
-		var st syscall.Statfs_t
-		if err := syscall.Statfs(mount, &st); err != nil {
-			continue
-		}
-		total := st.Blocks * uint64(st.Bsize)
-		avail := st.Bavail * uint64(st.Bsize)
-		used := (st.Blocks - st.Bfree) * uint64(st.Bsize)
-		if total == 0 {
+		seen[mount] = true
+		cands = append(cands, cand{dev, mount, fstype})
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	// 容量一次问完：远端每条 df/stat 都是一次网络往返，逐个问会明显拖慢磁盘页
+	mounts := make([]string, 0, len(cands))
+	for _, c := range cands {
+		mounts = append(mounts, c.mount)
+	}
+	stats := hostFSStats(mounts)
+	for _, c := range cands {
+		st, ok := stats[c.mount]
+		if !ok || st.Total == 0 {
 			continue
 		}
 		d := DiskUsage{
-			Mount: mount, Device: dev, FSType: fstype,
-			Total: total, Used: used, Avail: avail,
-			Percent: round2(float64(used) / float64(total) * 100),
-			Kind:    mountKind(mount),
+			Mount: c.mount, Device: c.dev, FSType: c.fstype,
+			Total: st.Total, Used: st.Used, Avail: st.Avail,
+			Percent: round2(float64(st.Used) / float64(st.Total) * 100),
+			Kind:    mountKind(c.mount),
 		}
-		if prev, exists := seenDev[dev]; exists {
+		if prev, exists := seenDev[c.dev]; exists {
 			// 同一设备重复挂载：优先保留 /vol* 这种短路径
-			if len(mount) < len(prev) {
+			if len(c.mount) < len(prev) {
 				for i := range out {
 					if out[i].Mount == prev {
-						out[i].Mount = mount
+						out[i].Mount = c.mount
 						out[i].Percent = round2(float64(out[i].Used) / float64(out[i].Total) * 100)
 					}
 				}
-				seenDev[dev] = mount
+				seenDev[c.dev] = c.mount
 			}
 			continue
 		}
-		seenDev[dev] = mount
+		seenDev[c.dev] = c.mount
 		out = append(out, d)
 	}
 	// trimafs 是部分 NAS 系统给存储卷做的 fuse 视图（/fs 与真实卷同容量同用量）。
@@ -155,7 +162,7 @@ func mountKind(mount string) string {
 }
 
 func diskDevices() []DiskDev {
-	entries, _ := os.ReadDir("/sys/block")
+	entries, _ := hostReadDir("/sys/block")
 	mounts := diskUsages()
 	var out []DiskDev
 	for _, e := range entries {
@@ -168,16 +175,16 @@ func diskDevices() []DiskDev {
 			continue
 		}
 		base := filepath.Join("/sys/block", name)
-		if _, err := os.Stat(filepath.Join(base, "device")); err != nil {
+		if _, err := hostStat(filepath.Join(base, "device")); err != nil {
 			continue
 		}
 		d := DiskDev{Name: name, Kind: "disk"}
-		if b, err := os.ReadFile(filepath.Join(base, "size")); err == nil {
+		if b, err := hostReadFile(filepath.Join(base, "size")); err == nil {
 			if v, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64); err == nil {
 				d.Size = v * 512
 			}
 		}
-		if b, err := os.ReadFile(filepath.Join(base, "queue/rotational")); err == nil {
+		if b, err := hostReadFile(filepath.Join(base, "queue/rotational")); err == nil {
 			d.Rotational = strings.TrimSpace(string(b)) == "1"
 		}
 		switch {
@@ -193,19 +200,19 @@ func diskDevices() []DiskDev {
 			}
 		}
 		for _, f := range []string{"device/model", "device/name"} {
-			if b, err := os.ReadFile(filepath.Join(base, f)); err == nil {
+			if b, err := hostReadFile(filepath.Join(base, f)); err == nil {
 				if s := strings.TrimSpace(string(b)); s != "" {
 					d.Model = s
 					break
 				}
 			}
 		}
-		if b, err := os.ReadFile(filepath.Join(base, "device/serial")); err == nil {
+		if b, err := hostReadFile(filepath.Join(base, "device/serial")); err == nil {
 			d.Serial = strings.TrimSpace(string(b))
 		}
 		// eMMC 寿命（JEDEC 0x01-0x0A → 10%-100%，0x0B 表示超出额定寿命）
 		for _, f := range []string{"device/life_time", "device/health"} {
-			if b, err := os.ReadFile(filepath.Join(base, f)); err == nil {
+			if b, err := hostReadFile(filepath.Join(base, f)); err == nil {
 				raw := strings.TrimSpace(string(b))
 				if f == "device/life_time" {
 					parts := strings.Fields(raw)
@@ -226,7 +233,7 @@ func diskDevices() []DiskDev {
 				}
 			}
 		}
-		if b, err := os.ReadFile(filepath.Join(base, "device/pre_eol_info")); err == nil {
+		if b, err := hostReadFile(filepath.Join(base, "device/pre_eol_info")); err == nil {
 			if v, err := strconv.ParseUint(strings.TrimSpace(string(b)), 16, 8); err == nil && v > 1 {
 				d.HealthNote = "eMMC 已进入寿命预警状态"
 			}
@@ -273,10 +280,10 @@ func diskDevices() []DiskDev {
 }
 
 func blockTemp(name string) float64 {
-	paths, _ := filepath.Glob("/sys/block/" + name + "/device/hwmon/hwmon*/temp1_input")
+	paths, _ := hostGlob("/sys/block/" + name + "/device/hwmon/hwmon*/temp1_input")
 	var max float64
 	for _, p := range paths {
-		if b, err := os.ReadFile(p); err == nil {
+		if b, err := hostReadFile(p); err == nil {
 			if v, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64); err == nil {
 				if v/1000 > max {
 					max = v / 1000
@@ -305,7 +312,7 @@ func readSmart(dev string) SmartInfo {
 		si.Error = "系统未安装 smartctl，无法读取 SMART"
 		return si
 	}
-	out, err := exec.Command("smartctl", "-a", "-j", "/dev/"+dev).Output()
+	out, err := hostCommand("smartctl", "-a", "-j", "/dev/"+dev).Output()
 	if err != nil && len(out) == 0 {
 		si.Error = err.Error()
 		return si
@@ -363,7 +370,7 @@ type DiskIO struct {
 }
 
 func diskIO() []DiskIO {
-	b, err := os.ReadFile("/proc/diskstats")
+	b, err := hostReadFile("/proc/diskstats")
 	if err != nil {
 		return nil
 	}
@@ -412,9 +419,8 @@ func fsOverview() []FsRow {
 	var out []FsRow
 	for _, d := range diskUsages() {
 		row := FsRow{Mount: d.Mount, Device: d.Device, FSType: d.FSType, Total: d.Total, Used: d.Used, Percent: d.Percent}
-		var st syscall.Statfs_t
-		if err := syscall.Statfs(d.Mount, &st); err == nil && st.Files > 0 {
-			row.Inodes = strconv.FormatUint(st.Files-st.Ffree, 10) + " / " + strconv.FormatUint(st.Files, 10)
+		if st, ok := hostStatfs(d.Mount); ok && st.Files > 0 {
+			row.Inodes = strconv.FormatUint(st.Files-st.FilesFree, 10) + " / " + strconv.FormatUint(st.Files, 10)
 		}
 		out = append(out, row)
 	}

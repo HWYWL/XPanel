@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -79,7 +78,7 @@ func dkAgo(s string) string {
 func dkExec(args ...string) (string, error) {
 	ctx, cancel := contextWithTimeout(30 * time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	out, err := hostCommandContext(ctx, "docker", args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -211,7 +210,7 @@ func dkSampleStats() {
 	}
 	ctx, cancel := contextWithTimeout(8 * time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", "stats", "--no-stream", "--format",
+	out, err := hostCommandContext(ctx, "docker", "stats", "--no-stream", "--format",
 		"{{.ID}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}|{{.NetIO}}|{{.BlockIO}}").Output()
 	if err != nil {
 		return
@@ -310,7 +309,7 @@ func dkNetSample() {
 		if pid <= 0 {
 			continue
 		}
-		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/net/dev", pid))
+		b, err := hostReadFile(fmt.Sprintf("/proc/%d/net/dev", pid))
 		if err != nil {
 			continue
 		}
@@ -442,7 +441,7 @@ func dkSetDefault() DkSet {
 func loadDkSet() {
 	s := dkSetDefault()
 	firstRun := true
-	if b, err := os.ReadFile(dataPath("dk-settings.json")); err == nil {
+	if b, err := hostReadFile(dataPath("dk-settings.json")); err == nil {
 		var v DkSet
 		if json.Unmarshal(b, &v) == nil {
 			firstRun = false
@@ -485,7 +484,7 @@ func saveDkSet() {
 	dkSetMu.Lock()
 	b, _ := json.MarshalIndent(dkSetV, "", "  ")
 	dkSetMu.Unlock()
-	_ = os.WriteFile(dataPath("dk-settings.json"), b, 0o644)
+	_ = hostWriteFile(dataPath("dk-settings.json"), b, 0o644)
 }
 
 func getDkSet() DkSet {
@@ -514,7 +513,7 @@ func dkDaemonPath() string {
 }
 
 func dkDaemonMirrors() []string {
-	b, err := os.ReadFile(dkDaemonPath())
+	b, err := hostReadFile(dkDaemonPath())
 	if err != nil {
 		return nil
 	}
@@ -544,7 +543,7 @@ var (
 )
 
 func loadDkOps() {
-	b, err := os.ReadFile(dataPath("dk-ops.json"))
+	b, err := hostReadFile(dataPath("dk-ops.json"))
 	if err != nil {
 		return
 	}
@@ -560,7 +559,7 @@ func saveDkOps() {
 	dkOpMu.Lock()
 	b, _ := json.MarshalIndent(dkOps, "", "  ")
 	dkOpMu.Unlock()
-	_ = os.WriteFile(dataPath("dk-ops.json"), b, 0o644)
+	_ = hostWriteFile(dataPath("dk-ops.json"), b, 0o644)
 }
 
 func dkFirstLine(s string) string {
@@ -967,7 +966,7 @@ func apiDkContainerLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextWithTimeout(15 * time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", "logs", "--tail", strconv.Itoa(n), "--timestamps", id).CombinedOutput()
+	out, err := hostCommandContext(ctx, "docker", "logs", "--tail", strconv.Itoa(n), "--timestamps", id).CombinedOutput()
 	text := string(out)
 	if err != nil && text == "" {
 		fail(w, fmt.Errorf("%s", strings.TrimSpace(text)+" "+err.Error()))
@@ -1079,7 +1078,7 @@ func apiDkContainerCreate(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := contextWithTimeout(10 * time.Minute)
 	defer cancel()
 	// 镜像不在本地时 docker 会先拉，别用 30 秒的短超时把容器留在 created 状态
-	cOut, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	cOut, err := hostCommandContext(ctx, "docker", args...).CombinedOutput()
 	out := strings.TrimSpace(string(cOut))
 	if err != nil {
 		addDkOp("container", "create", body.Name, "新建容器失败："+dkFirstLine(out), "failed")
@@ -1201,7 +1200,7 @@ func apiDkImageAction(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextWithTimeout(90 * time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	out, err := hostCommandContext(ctx, "docker", args...).CombinedOutput()
 	if err != nil {
 		addDkOp("image", body.Action, body.ID, label+"失败："+dkFirstLine(string(out)), "failed")
 		fail(w, errString(strings.TrimSpace(string(out))))
@@ -1295,7 +1294,7 @@ func apiDkPull(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		ctx, cancel := contextWithTimeout(20 * time.Minute)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "docker", "pull", ref)
+		cmd := hostCommandContext(ctx, "docker", "pull", ref)
 		pipe, err := cmd.StdoutPipe()
 		if err != nil {
 			dkJobSet(j.ID, func(x *DkJob) { x.State, x.Msg, x.End = "failed", err.Error(), time.Now().Unix() })
@@ -1395,7 +1394,7 @@ func apiDkNetworks(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := contextWithTimeout(20 * time.Second)
 		defer cancel()
 		args := append([]string{"network", "inspect"}, ids...)
-		o, err := exec.CommandContext(ctx, "docker", args...).Output()
+		o, err := hostCommandContext(ctx, "docker", args...).Output()
 		if err == nil {
 			_ = json.Unmarshal(o, &nets)
 		}
@@ -1531,7 +1530,7 @@ func apiDkProjectFile(w http.ResponseWriter, r *http.Request) {
 			fail(w, errString("找不到这个项目的编排文件"))
 			return
 		}
-		b, err := os.ReadFile(file)
+		b, err := hostReadFile(file)
 		if err != nil {
 			fail(w, err)
 			return
@@ -1559,17 +1558,17 @@ func apiDkProjectFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	backup := body.File + ".bak-" + time.Now().Format("20060102150405")
-	if b, err := os.ReadFile(body.File); err == nil {
-		_ = os.WriteFile(backup, b, 0o644)
+	if b, err := hostReadFile(body.File); err == nil {
+		_ = hostWriteFile(backup, b, 0o644)
 	}
-	if err := os.WriteFile(body.File, []byte(body.Content), 0o644); err != nil {
+	if err := hostWriteFile(body.File, []byte(body.Content), 0o644); err != nil {
 		fail(w, err)
 		return
 	}
 	msg := "已保存（原文件备份为 " + filepath.Base(backup) + "）"
 	if body.Rebuild {
 		ctx, cancel := contextWithTimeout(180 * time.Second)
-		out, err := exec.CommandContext(ctx, "docker", "compose", "-f", body.File, "-p", body.Name, "up", "-d").CombinedOutput()
+		out, err := hostCommandContext(ctx, "docker", "compose", "-f", body.File, "-p", body.Name, "up", "-d").CombinedOutput()
 		cancel()
 		if err != nil {
 			fail(w, errString(strings.TrimSpace(string(out))))
@@ -1629,7 +1628,7 @@ func apiDkProjectAction(w http.ResponseWriter, r *http.Request) {
 	args = append(args, sub...)
 	ctx, cancel := contextWithTimeout(10 * time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	out, err := hostCommandContext(ctx, "docker", args...).CombinedOutput()
 	if err != nil {
 		addDkOp("project", body.Action, body.Name, label+"项目失败："+dkFirstLine(string(out)), "failed")
 		fail(w, errString(strings.TrimSpace(string(out))))
@@ -1665,22 +1664,22 @@ func apiDkProjectCreate(w http.ResponseWriter, r *http.Request) {
 		fail(w, errString("目录必须在 /vol 下"))
 		return
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := hostMkdirAll(dir, 0o755); err != nil {
 		fail(w, err)
 		return
 	}
 	file := filepath.Join(dir, "docker-compose.yml")
-	if _, err := os.Stat(file); err == nil {
+	if _, err := hostStat(file); err == nil {
 		fail(w, errString("这个目录下已经有 docker-compose.yml 了"))
 		return
 	}
-	if err := os.WriteFile(file, []byte(body.Content), 0o644); err != nil {
+	if err := hostWriteFile(file, []byte(body.Content), 0o644); err != nil {
 		fail(w, err)
 		return
 	}
 	if body.Start {
 		ctx, cancel := contextWithTimeout(10 * time.Minute)
-		out, err := exec.CommandContext(ctx, "docker", "compose", "-f", file, "-p", body.Name, "up", "-d").CombinedOutput()
+		out, err := hostCommandContext(ctx, "docker", "compose", "-f", file, "-p", body.Name, "up", "-d").CombinedOutput()
 		cancel()
 		if err != nil {
 			fail(w, errString(strings.TrimSpace(string(out))))
@@ -1696,7 +1695,14 @@ func apiDkProjectCreate(w http.ResponseWriter, r *http.Request) {
 
 func apiDkOverview(w http.ResponseWriter, r *http.Request) {
 	if !dockerAvailable() {
-		ok(w, map[string]any{"available": false, "docker_service": "unknown"})
+		st := dockerState()
+		reason := "Docker 守护进程没有运行，或 socket 不存在。"
+		if st == "none" {
+			reason = "这台机器上找不到 docker 命令。"
+		} else if st == "deny" {
+			reason = "当前账号没有 docker.sock 权限：把它加进 docker 组（sudo usermod -aG docker 账号）后重连即可读取。"
+		}
+		ok(w, map[string]any{"available": false, "docker_service": st, "dk_state": st, "error": reason})
 		return
 	}
 	// 五条 docker 命令互不依赖，并发跑把冷启动的 5~6 秒压到 2 秒左右
@@ -1965,10 +1971,10 @@ func apiDkUpdatesCheck(w http.ResponseWriter, r *http.Request) {
 			defer func() { <-sem }()
 			ref := im.Repo + ":" + im.Tag
 			ctx, cancel := contextWithTimeout(12 * time.Second)
-			localOut, _ := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", ref).Output()
+			localOut, _ := hostCommandContext(ctx, "docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", ref).Output()
 			cancel()
 			ctx2, cancel2 := contextWithTimeout(12 * time.Second)
-			manOut, err := exec.CommandContext(ctx2, "docker", "manifest", "inspect", ref).Output()
+			manOut, err := hostCommandContext(ctx2, "docker", "manifest", "inspect", ref).Output()
 			cancel2()
 			item := res{Ref: ref, Local: strings.TrimSpace(string(localOut))}
 			if err != nil || len(manOut) == 0 {
@@ -2202,19 +2208,19 @@ func apiDkMirrorsSync(w http.ResponseWriter, r *http.Request) {
 	}
 	path := dkDaemonPath()
 	data := map[string]any{}
-	if b, err := os.ReadFile(path); err == nil {
+	if b, err := hostReadFile(path); err == nil {
 		_ = json.Unmarshal(b, &data)
-		if _, err := os.Stat(path + ".xf.bak"); err != nil {
-			_ = os.WriteFile(path+".xf.bak", b, 0o644)
+		if _, err := hostStat(path + ".xf.bak"); err != nil {
+			_ = hostWriteFile(path+".xf.bak", b, 0o644)
 		}
 	}
 	data["registry-mirrors"] = urls
 	b, _ := json.MarshalIndent(data, "", "  ")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := hostMkdirAll(filepath.Dir(path), 0o755); err != nil {
 		fail(w, err)
 		return
 	}
-	if err := os.WriteFile(path, b, 0o644); err != nil {
+	if err := hostWriteFile(path, b, 0o644); err != nil {
 		fail(w, err)
 		return
 	}
@@ -2234,7 +2240,7 @@ func apiDkDirList(w http.ResponseWriter, r *http.Request) {
 		fail(w, errString("路径必须是绝对路径"))
 		return
 	}
-	ents, err := os.ReadDir(p)
+	ents, err := hostReadDir(p)
 	if err != nil {
 		fail(w, err)
 		return

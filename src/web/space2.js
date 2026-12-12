@@ -284,6 +284,8 @@ function sxHeadHtml() {
   const v = sxVol();
   const trashN = (SX.ov && SX.ov.trash) ? SX.ov.trash.count : 0;
   const scanning = v && v.state === 'scanning';
+  // 扫盘是面板本机才能做的活（要遍历本机文件系统），远端数据源下按钮不装能点
+  const scanOff = typeof SRC !== 'undefined' && SRC.remote;
   let btn = '分析这个卷';
   if (scanning) btn = '分析中…';
   else if (v && v.state !== 'never') btn = '重新分析';
@@ -293,7 +295,7 @@ function sxHeadHtml() {
     <span class="sp"></span>
     <span class="sp-when">${v ? sxWhenText() : ''}</span>
     <span class="sp-acts">
-      <button class="btn btn-sm" data-act="sx-scan" ${!v || scanning ? 'disabled' : ''}>${sxIco('refresh', 13)}${btn}</button>
+      <button class="btn btn-sm" data-act="sx-scan" ${!v || scanning || scanOff ? 'disabled' : ''} title="${scanOff ? '扫盘要在面板本机运行；当前数据来自 SSH 远端' : ''}">${sxIco('refresh', 13)}${btn}</button>
       <button class="btn btn-sm" data-act="sx-tab" data-tab="trash">回收站${trashN ? `<span class="sp-bdg">${trashN}</span>` : ''}</button>
     </span>
   </div>`;
@@ -771,6 +773,12 @@ function sxBodyHtml() {
       <div class="sp-bar" style="max-width:360px;margin:12px auto 0"><i style="width:${Math.min(v.progress || 5, 100)}%"></i></div></div>`;
   }
   if (v.state === 'never') {
+    const off = typeof SRC !== 'undefined' && SRC.remote;
+    if (off) {
+      return `<div class="empty" style="padding:40px 20px">${esc(v.name)}还没有分析结果。<br>
+        <span style="font-size:12px">扫盘只能由面板本机执行（要遍历文件系统），当前数据来自 SSH 远端，所以这里看不到目录占用。<br>
+        需要的话，把面板装到这台机器上再分析；其余页面的数据照常常看。</span></div>`;
+    }
     return `<div class="empty" style="padding:40px 20px">${esc(v.name)}还没分析过。<br>
       <span style="font-size:12px">分析会遍历这个卷的文件（几十秒到几分钟，会读取硬盘），打开页面不会自动开始。</span><br>
       <button class="btn btn-primary btn-sm" style="margin-top:12px" data-act="sx-scan">分析这个卷</button></div>`;

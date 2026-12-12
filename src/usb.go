@@ -51,7 +51,7 @@ func usbBlockMap() map[string]struct {
 		Dev  string
 		Size uint64
 	}{}
-	entries, _ := os.ReadDir("/sys/block")
+	entries, _ := hostReadDir("/sys/block")
 	for _, e := range entries {
 		n := e.Name()
 		if !strings.HasPrefix(n, "sd") && !strings.HasPrefix(n, "mmcblk") {
@@ -86,7 +86,7 @@ func usbBlockMap() map[string]struct {
 
 func usbDevices() []UsbDevice {
 	blocks := usbBlockMap()
-	entries, _ := os.ReadDir("/sys/bus/usb/devices")
+	entries, _ := hostReadDir("/sys/bus/usb/devices")
 	var out []UsbDevice
 	for _, e := range entries {
 		n := e.Name()
@@ -133,7 +133,7 @@ func apiHwUSB(w http.ResponseWriter, r *http.Request) {
 }
 
 func usbMountPoint(dev string) string {
-	b, err := os.ReadFile("/proc/mounts")
+	b, err := hostReadFile("/proc/mounts")
 	if err != nil {
 		return ""
 	}
@@ -171,7 +171,7 @@ func startUsbVerify(dev string) error {
 		return errString("已经有一个检测在跑")
 	}
 	sizeMB := int64(512)
-	if b, err := os.ReadFile("/sys/block/" + strings.TrimPrefix(dev, "/dev/") + "/size"); err == nil {
+	if b, err := hostReadFile("/sys/block/" + strings.TrimPrefix(dev, "/dev/") + "/size"); err == nil {
 		if v, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil && v > 0 {
 			mb := v * 512 / (1024 * 1024)
 			if mb > 0 && mb < sizeMB {
@@ -195,7 +195,7 @@ func startUsbVerify(dev string) error {
 		}
 		defer func() {
 			f.Close()
-			_ = os.Remove(path)
+			_ = hostRemove(path)
 		}()
 		buf := make([]byte, 1<<20)
 		var written int64

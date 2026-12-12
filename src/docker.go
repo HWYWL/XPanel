@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +18,8 @@ var (
 	dkAvailMu  sync.Mutex
 	dkAvailAt  time.Time
 	dkAvailVal bool
+	dkStateVal string // "" 未探测；ok / deny / down / none
+	dkStateGen int64  // 探测时的数据源代号：切源后旧结论立刻作废
 
 	dkDiskMu  sync.Mutex
 	dkDiskAt  time.Time
@@ -113,6 +114,7 @@ type DockerSummary struct {
 	Projects     int    `json:"projects"`
 	Images       int    `json:"images"`
 	Updates      int    `json:"updates"`
+	State        string `json:"state"` // ok / deny / down / none
 	ImgText      string `json:"img_text"`
 	BuildText    string `json:"build_text"`
 	CtrText      string `json:"ctr_text"`
@@ -121,25 +123,44 @@ type DockerSummary struct {
 	DataCount    string `json:"data_count"`
 }
 
-func dockerAvailable() bool {
-	if _, err := exec.LookPath("docker"); err != nil {
-		return false
+// dockerState 区分三件事：没装 docker / 装了但连不上守护进程 / 能连上。
+// 远程模式下最常见的坑是「账号不在 docker 组」——socket 是 root:docker 0660，
+// 这时 docker ps 会 permission denied，直接当成「没装 Docker」会骗人。
+func dockerState() string {
+	if !hostHasCmd("docker") {
+		return "none"
 	}
 	dkAvailMu.Lock()
 	defer dkAvailMu.Unlock()
-	if time.Since(dkAvailAt) < 30*time.Second {
-		return dkAvailVal
+	if dkStateVal != "" && dkStateGen == srcGen() && time.Since(dkAvailAt) < 30*time.Second {
+		return dkStateVal
 	}
-	dkAvailVal = exec.Command("docker", "info", "--format", "{{.ServerVersion}}").Run() == nil
-	dkAvailAt = time.Now()
-	return dkAvailVal
+	ctx, cancel := contextWithTimeout(10 * time.Second)
+	defer cancel()
+	out, err := hostCommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput()
+	low := strings.ToLower(string(out))
+	switch {
+	case err == nil:
+		dkStateVal = "ok"
+	case strings.Contains(low, "permission denied"):
+		dkStateVal = "deny"
+	default:
+		// 守护进程没起、socket 不存在、context 被切走，都算「连不上」
+		dkStateVal = "down"
+	}
+	dkAvailAt, dkStateGen = time.Now(), srcGen()
+	return dkStateVal
 }
+
+func dockerAvailable() bool { return dockerState() == "ok" }
 
 func dockerContainers() []Container {
 	if !dockerAvailable() {
 		return nil
 	}
-	out, err := exec.Command("docker", "ps", "-a", "--format", "{{json .}}").Output()
+	ctx, cancel := contextWithTimeout(15 * time.Second)
+	defer cancel()
+	out, err := hostCommandContext(ctx, "docker", "ps", "-a", "--format", "{{json .}}").Output()
 	if err != nil {
 		return nil
 	}
@@ -195,7 +216,9 @@ func dockerImages() []map[string]any {
 	if !dockerAvailable() {
 		return nil
 	}
-	out, err := exec.Command("docker", "images", "--format", "{{json .}}").Output()
+	ctx, cancel := contextWithTimeout(15 * time.Second)
+	defer cancel()
+	out, err := hostCommandContext(ctx, "docker", "images", "--format", "{{json .}}").Output()
 	if err != nil {
 		return nil
 	}
@@ -230,7 +253,10 @@ func dockerDisk() map[string]any {
 	dkDiskMu.Unlock()
 	res := map[string]any{}
 	if dockerAvailable() {
-		if out, err := exec.Command("docker", "system", "df", "--format", "{{json .}}").Output(); err == nil {
+		ctx, cancel := contextWithTimeout(15 * time.Second)
+		out, err := hostCommandContext(ctx, "docker", "system", "df", "--format", "{{json .}}").Output()
+		cancel()
+		if err == nil {
 			for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 				if strings.TrimSpace(line) == "" {
 					continue
@@ -294,7 +320,7 @@ func buildDockerSummary() DockerSummary {
 	go func() { defer wg.Done(); df = dockerDisk() }()
 	wg.Wait()
 
-	s := DockerSummary{Total: len(cs)}
+	s := DockerSummary{Total: len(cs), State: dockerState()}
 	proj := map[string]bool{}
 	for _, c := range cs {
 		if c.State == "running" {
@@ -350,7 +376,7 @@ func dockerStats() map[string][2]string {
 	}
 	ctx, cancel := contextWithTimeout(3 * time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", "stats", "--no-stream", "--format", "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}").Output()
+	out, err := hostCommandContext(ctx, "docker", "stats", "--no-stream", "--format", "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}").Output()
 	if err != nil {
 		return res
 	}
@@ -365,7 +391,12 @@ func dockerStats() map[string][2]string {
 
 func apiDocker(w http.ResponseWriter, r *http.Request) {
 	if !dockerAvailable() {
-		ok(w, map[string]any{"available": false, "error": "没有检测到 Docker 服务（或当前进程无权限访问 docker.sock）"})
+		st := dockerState()
+		reason := "没有检测到 Docker 服务（守护进程未运行，或 socket 不存在）"
+		if st == "deny" {
+			reason = "当前账号没有 docker.sock 权限：把它加进 docker 组（sudo usermod -aG docker 账号），重连后即可读取"
+		}
+		ok(w, map[string]any{"available": false, "state": st, "error": reason})
 		return
 	}
 	dkPageMu.Lock()
@@ -431,7 +462,9 @@ func apiDocker(w http.ResponseWriter, r *http.Request) {
 }
 
 func dockerServerInfo() map[string]string {
-	out, _ := exec.Command("docker", "info", "--format", "{{.ServerVersion}}|{{.OperatingSystem}}|{{.Architecture}}|{{.NCPU}}|{{.MemTotal}}|{{.Containers}}|{{.Images}}").Output()
+	ctx, cancel := contextWithTimeout(10 * time.Second)
+	defer cancel()
+	out, _ := hostCommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}|{{.OperatingSystem}}|{{.Architecture}}|{{.NCPU}}|{{.MemTotal}}|{{.Containers}}|{{.Images}}").Output()
 	f := strings.Split(strings.TrimSpace(string(out)), "|")
 	m := map[string]string{}
 	keys := []string{"version", "os", "arch", "cpus", "mem", "containers", "images"}
@@ -444,7 +477,9 @@ func dockerServerInfo() map[string]string {
 }
 
 func dockerNetworks() []map[string]string {
-	out, err := exec.Command("docker", "network", "ls", "--format", "{{json .}}").Output()
+	ctx, cancel := contextWithTimeout(10 * time.Second)
+	defer cancel()
+	out, err := hostCommandContext(ctx, "docker", "network", "ls", "--format", "{{json .}}").Output()
 	if err != nil {
 		return nil
 	}
@@ -459,7 +494,9 @@ func dockerNetworks() []map[string]string {
 }
 
 func dockerVolumes() []map[string]string {
-	out, err := exec.Command("docker", "volume", "ls", "--format", "{{json .}}").Output()
+	ctx, cancel := contextWithTimeout(10 * time.Second)
+	defer cancel()
+	out, err := hostCommandContext(ctx, "docker", "volume", "ls", "--format", "{{json .}}").Output()
 	if err != nil {
 		return nil
 	}
@@ -496,7 +533,7 @@ func apiDockerAction(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := contextWithTimeout(30 * time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	out, err := hostCommandContext(ctx, "docker", args...).CombinedOutput()
 	if err != nil {
 		fail(w, errString(strings.TrimSpace(string(out))+" "+err.Error()))
 		return

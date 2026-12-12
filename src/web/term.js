@@ -28,9 +28,12 @@ function tmCard(h) {
         <button class="btn btn-sm" data-act="tm-test" data-id="${esc(h.id)}" title="试连一次">试连</button>
         <button class="btn btn-sm" data-act="tm-edit" data-id="${esc(h.id)}" title="编辑">${ico('settings', 12)}</button>
         <button class="btn btn-sm" data-act="tm-del" data-id="${esc(h.id)}" title="删除">${ico('trash', 12)}</button>`;
+  // 当前数据源那台机器标出来：从「数据源」跳过来找机器时不用再猜是哪一台
+  const isSrc = SRC && SRC.remote && SRC.id === h.id;
   return `<div class="tm-host${own ? ' own' : ''}">
     <div class="tm-h-name">${ico('terminal', 14)}${esc(h.name)}
-      <span class="tm-badge${own ? ' own' : ''}">${auth}</span></div>
+      <span class="tm-badge${own ? ' own' : ''}">${auth}</span>
+      ${isSrc ? '<span class="tm-badge src">当前数据源</span>' : ''}</div>
     <div class="tm-h-addr">${esc(addr)}</div>
     <div class="tm-h-foot">
       <span class="tiny muted">${esc(foot)}</span>
