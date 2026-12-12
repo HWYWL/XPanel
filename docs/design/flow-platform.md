@@ -14,8 +14,8 @@ SFTP/SSH，调用方不区分。远端模式下目标机一定是 Linux，所以
 | 函数 | linux | darwin | windows |
 |---|---|---|---|
 | `platKill(pid)` | `syscall.Kill` | 同左 | `os.FindProcess().Kill()` |
-| `platFSStat(path)` | `syscall.Statfs` | 同左（字段名一致） | `GetDiskFreeSpaceEx` |
-| `platFileKey(fi)` | `Stat_t.Dev/Ino/Nlink` | 同左 | 返回 false（不做硬链接去重） |
+| `platStatfs(path)` | `syscall.Statfs` | 同左（字段名一致） | `GetDiskFreeSpaceEx` |
+| `platLinkKey(fi)` | `Stat_t.Dev/Ino/Nlink` | 同左 | 返回 false（不做硬链接去重） |
 | `platIsEXDEV(err)` | `errors.Is(EXDEV)` | 同左 | 恒 false |
 | `platOpenDirect(path)` | `O_DIRECT` | 普通打开（无 O_DIRECT） | 普通打开 |
 
@@ -54,3 +54,15 @@ Go 的 linux/arm64 ELF 在设备上跑不起来。壳用 `Web` 组件加载面�
 
 如果以后要做原生界面，接口清单就是 `main.go` 里注册的那批 `/api/*`，全部返回
 `{ok, data}`，终端走 `/ws/term`。
+
+## 产物与发版
+
+构建逻辑只有一处：`Makefile` 的 `dist-<goos>-<goarch>` 静态模式规则，六个目标
+（`linux`/`darwin`/`windows` × `amd64`/`arm64`）全走它，产物名统一
+`xpanel-<goos>-<goarch>[.exe]`，macOS 用 Go 的 `darwin` 而不是 `macos`，避免两套叫法。
+
+CI（`.github/workflows/release.yml`）不重复实现构建，只做三件事：判断版本号是否变化、
+按矩阵调 `make dist-*`、按目标平台各跑一次 `go vet` 后打包发 Release。所以新增平台
+只需在 Makefile 加一个目标、在 CI 矩阵加一行，两边不会漂移。
+
+鸿蒙 HAP 依赖 DevEco SDK 与签名证书，不在 CI 里，本地构建后手动挂到 Release 即可。

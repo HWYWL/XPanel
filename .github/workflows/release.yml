@@ -1,0 +1,259 @@
+name: release
+
+# 什么时候编：
+#   1. push 到 main 且本次提交改了 src/main.go 里的 version 常量 -> 编译 + 发 Release
+#   2. push 形如 v1.2.3 的 tag -> 编译 + 发 Release（版本号以 tag 为准）
+#   3. 手动 Run workflow -> 可指定版本号 / 强制编译
+# 其余推送（改文档、改前端）只跑判断，不编译，不占额度。
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号，如 1.1.0（留空 = 读 src/main.go 里的 version 常量）"
+        required: false
+        default: ""
+      force:
+        description: "强制编译（版本号没变也编）"
+        type: boolean
+        default: true
+
+# 发 Release 需要写权限；默认 token 权限是只读的
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: 判断版本是否变化
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.d.outputs.build }}
+      version: ${{ steps.d.outputs.version }}
+      prev_tag: ${{ steps.d.outputs.prev_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 要跟 before 提交做 diff，也要拿到历史 tag
+
+      - id: d
+        name: 读 version 常量并比对
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_FORCE: ${{ github.event.inputs.force }}
+        run: |
+          set -euo pipefail
+
+          cur=$(grep -oP '^\s*version\s*=\s*"\K[^"]+' src/main.go | head -1)
+          echo "源码里的 version: ${cur}"
+
+          build=false
+          version="${INPUT_VERSION:-}"
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+            build=true
+            echo "触发方式：tag ${GITHUB_REF_NAME}"
+          elif [ -n "$version" ]; then
+            build=true
+            echo "触发方式：手动指定版本 ${version}"
+          elif [ "${INPUT_FORCE:-false}" = "true" ]; then
+            version="$cur"
+            build=true
+            echo "触发方式：手动强制编译"
+          else
+            version="$cur"
+            before="${GITHUB_EVENT_BEFORE:-}"
+            if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ]; then
+              echo "无前序提交（首次推送），跳过；需要产物请手动 Run workflow"
+            else
+              # 直接比 version 常量的字面值，比 diff 文本匹配更准（改注释不会误触）
+              prev=$(git show "${before}:src/main.go" 2>/dev/null \
+                     | grep -oP '^\s*version\s*=\s*"\K[^"]+' | head -1 || true)
+              echo "上一个提交的 version: ${prev:-<读不到>}"
+              if [ -z "$prev" ] || [ "$prev" != "$cur" ]; then
+                echo "检测到 version 变化：${prev:-?} -> ${cur}"
+                build=true
+              else
+                echo "version 未变化，跳过"
+              fi
+            fi
+            # 同一个版本号只发一次：tag 已存在就不重复发版
+            if [ "$build" = "true" ] && git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
+              echo "tag v${version} 已存在，本次不重复发版"
+              build=false
+            fi
+          fi
+
+          prev_tag=$(git describe --tags --abbrev=0 --match 'v*' 'HEAD^' 2>/dev/null || true)
+          echo "build=${build} version=${version} prev_tag=${prev_tag:-<none>}"
+          {
+            echo "build=${build}"
+            echo "version=${version}"
+            echo "prev_tag=${prev_tag}"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: 编译 ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: detect
+    if: needs.detect.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux,   goarch: amd64 }
+          - { goos: linux,   goarch: arm64 }
+          - { goos: darwin,  goarch: amd64 }
+          - { goos: darwin,  goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: windows, goarch: arm64 }
+    env:
+      VER: ${{ needs.detect.outputs.version }}
+      BUILD: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      - name: 代码格式检查
+        run: |
+          unformatted=$(gofmt -l src)
+          if [ -n "$unformatted" ]; then
+            echo "以下文件未 gofmt："
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet（按目标平台）
+        working-directory: src
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: go vet ./...
+
+      - name: 编译
+        run: |
+          set -euo pipefail
+          make "dist-${{ matrix.goos }}-${{ matrix.goarch }}" \
+            VER="${VER}" BUILD="${BUILD:0:7}"
+
+      - name: 打包（tar.gz / zip）
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="xpanel-${VER}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          bin="xpanel-${{ matrix.goos }}-${{ matrix.goarch }}"
+          [ "${{ matrix.goos }}" = "windows" ] && bin="${bin}.exe"
+
+          stage="$(mktemp -d)"
+          cp "dist/${bin}" "${stage}/"
+          cp README.md LICENSE "${stage}/"
+
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            (cd "${stage}" && zip -qr "${GITHUB_WORKSPACE}/dist/${name}.zip" .)
+          else
+            tar -czf "dist/${name}.tar.gz" -C "${stage}" .
+          fi
+          ls -lh dist/${name}.*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: 发 Release
+    needs: [detect, build]
+    if: needs.detect.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: rel
+          merge-multiple: true
+
+      - name: 生成校验和与更新说明
+        shell: bash
+        env:
+          VER: ${{ needs.detect.outputs.version }}
+          PREV: ${{ needs.detect.outputs.prev_tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          (cd rel && sha256sum ./* > checksums.txt)
+
+          {
+            echo "## XPanel v${VER}"
+            echo
+            echo "构建提交 \`${SHA:0:7}\` · $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo
+            if [ -n "${PREV}" ]; then
+              echo "### 变更"
+              echo
+              git log --no-merges --pretty='- %s（%h）' "${PREV}..${SHA}" | head -60
+              echo
+            fi
+            echo "### 产物"
+            echo
+            echo "| 文件 | 用途 |"
+            echo "|---|---|"
+            echo "| \`xpanel-${VER}-linux-amd64.tar.gz\` | Linux x86_64，装上去就是面板本体 |"
+            echo "| \`xpanel-${VER}-linux-arm64.tar.gz\` | Linux ARM64（树莓派 / NAS / 国产 ARM 服务器） |"
+            echo "| \`xpanel-${VER}-darwin-arm64.tar.gz\` | macOS Apple Silicon，当控制台连远端主机 |"
+            echo "| \`xpanel-${VER}-darwin-amd64.tar.gz\` | macOS Intel，同上 |"
+            echo "| \`xpanel-${VER}-windows-amd64.zip\` | Windows x64，同上 |"
+            echo "| \`xpanel-${VER}-windows-arm64.zip\` | Windows on ARM，同上 |"
+            echo "| \`checksums.txt\` | 以上文件的 SHA-256 |"
+            echo
+            echo "鸿蒙客户端不在此次构建内（需要 DevEco Studio 与签名），见仓库 \`harmony/\`。"
+            echo
+            echo "Linux 安装：\`tar -xzf xpanel-${VER}-linux-amd64.tar.gz && sudo ./scripts/install.sh\`"
+          } > notes.md
+
+      - name: 建 tag 并发 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VER: ${{ needs.detect.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag="v${VER}"
+
+          if gh release view "${tag}" >/dev/null 2>&1; then
+            echo "Release ${tag} 已存在，覆盖上传产物"
+            gh release upload "${tag}" rel/* --clobber
+            exit 0
+          fi
+
+          # tag 不存在时由 gh 顺带建在本次提交上；
+          # tag 已存在（手动打了 tag 触发）就直接对已有 tag 发版。
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            gh release create "${tag}" rel/* \
+              --title "XPanel ${tag}" --notes-file notes.md
+          else
+            gh release create "${tag}" rel/* \
+              --title "XPanel ${tag}" --notes-file notes.md --target "${SHA}"
+          fi
+
+          echo "已发布 ${{ github.server_url }}/${{ github.repository }}/releases/tag/${tag}"

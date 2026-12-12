@@ -30,15 +30,16 @@ sudo ./scripts/install.sh        # 装二进制 + systemd unit 并启动
 
 实现分层与边界见 [docs/design/flow-source.md](docs/design/flow-source.md)。
 
-## 跑在哪：五个产物 + 一个鸿蒙壳
+## 跑在哪：六个产物 + 一个鸿蒙壳
 
-`make all` 一次编出 Linux / Windows / macOS 三系统五架构，都不带任何运行时依赖。
+`make all` 一次编出 Linux / macOS / Windows 三系统两架构共六个产物，都不带任何运行时依赖。
+每次版本号变化，GitHub Actions 自动重编这六个并发布到 Releases（见下节）。
 
 | 平台 | 产物 | 本机采集 | 拿它干什么 |
 |---|---|---|---|
 | Linux amd64 / arm64 | `xpanel-linux-*` | 完整 | 装上去就是面板本体 |
-| Windows amd64 | `xpanel-windows-amd64.exe` | 只有主机名、磁盘容量 | 当控制台：SSH 连一台 Linux 主机看那台机器 |
-| macOS arm64 / amd64 | `xpanel-macos-*` | 同上 | 同上 |
+| Windows amd64 / arm64 | `xpanel-windows-*.exe` | 只有主机名、磁盘容量 | 当控制台：SSH 连一台 Linux 主机看那台机器 |
+| macOS arm64 / amd64 | `xpanel-darwin-*` | 同上 | 同上 |
 | HarmonyOS | `harmony/`（ArkTS 工程） | 不适用 | 壳：Web 组件加载局域网里的面板，功能与浏览器一致 |
 
 Windows / macOS 的读数照着 Linux 的 `/proc`、`/sys` 写，硬画本机只会得到一排 0，
@@ -56,12 +57,42 @@ DEVECO_SDK_HOME="<DevEco>/sdk" "<DevEco>/tools/node/node.exe" \
   "<DevEco>/tools/hvigor/bin/hvigorw.js" --mode module -p product=default assembleHap --no-daemon
 ```
 
+## 自动发版
+
+`.github/workflows/release.yml` 负责：**版本号一改，六个平台的包自动编好并发到 Releases。**
+
+| 触发方式 | 行为 |
+|---|---|
+| 推 `main`，且这次提交改了 `src/main.go` 的 `version` 常量 | 编译六架构 → 建 tag `v<版本>` → 发 Release（tag 已存在则跳过，不重复发） |
+| 推 `v1.2.3` 形式的 tag | 用 tag 里的版本号编译并发版（源码常量对不上也以 tag 为准） |
+| Actions 页面手动 Run workflow | 可填版本号，或勾「强制编译」在不改源码的情况下重出一版 |
+
+发版流程：
+
+```bash
+# 1. 改 src/main.go 里 version = "1.0.0" 为下一个版本
+# 2. 提交并推 main
+git commit -am "chore: release 1.1.0" && git push
+# 3. 等 Actions 跑完，Release 里就有六个包 + checksums.txt
+```
+
+细节：
+
+- 只改文档、前端、README 的提交不会触发编译——判断逻辑是比对 `version` 常量的字面值，
+  不是比对 `main.go` 有没有改动（改注释里出现 `version =` 也不会误触）。
+- 编译矩阵固定为 `linux/darwin/windows × amd64/arm64`，每个目标先过 `gofmt` 与
+  目标平台的 `go vet`，再打包（Linux/macOS 是 `tar.gz`，Windows 是 `zip`，内含 README 与 LICENSE）。
+- Release 说明自动带「相对上个 tag 的提交列表」，产物表格与 SHA-256 校验和一并附上。
+- 工作流用的 `GITHUB_TOKEN` 建 tag/发 Release 不会反过来再触发一次工作流，不存在自激循环。
+- 鸿蒙 HAP 不进 CI：需要 DevEco Studio、SDK 与签名证书，本地按上一节命令构建后手动上传。
+
 ## 快速开始
 
 ```bash
 make build     # 本机架构，产物 ./xpanel
 make linux     # linux amd64 / arm64
-make all       # 再加 windows、macos，全部产物在 dist/
+make all       # 六个产物：linux / macOS / Windows 各 amd64 + arm64，全在 dist/
+make dist-windows-arm64   # 只编一个目标
 make run       # 开发模式：127.0.0.1:8686，数据写 ./data
 ```
 
