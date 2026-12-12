@@ -483,7 +483,7 @@ function animateIn(view) {
   void view.offsetWidth; // 强制重排，连续切回同一页也能重播
   const tag = (list, prop, cap) => { for (let i = 0; i < list.length; i++) list[i].style.setProperty(prop, Math.min(i, cap)); };
   tag(view.children, '--i', 8);
-  tag(view.querySelectorAll('.card, .stat, .hx-tile, .hx-mtr, .hw-sec, .rc-box, .dk-table, .nc-card, .sf-bar'), '--j', 10);
+  tag(view.querySelectorAll('.card, .stat, .hx-tile, .hx-mtr, .hw-sec, .dk-table, .nc-card, .sf-bar'), '--j', 10);
   tag(view.querySelectorAll('table.tb tbody tr, .dk-tr, .rc-row'), '--k', 14);
   view.classList.add('page-enter');
   clearTimeout(animTimer);
