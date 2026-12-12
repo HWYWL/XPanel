@@ -25,8 +25,8 @@ type CheckItem struct {
 // CheckIssue 是体检明细里的一条“不通过”记录。
 type CheckIssue struct {
 	ID    string `json:"id"`
-	Name  string `json:"name"` // 存在高危 sudo 配置（NOPASSWD）
-	Desc  string `json:"desc"` // 存在任意命令 sudo 配置，建议仅对必要命令开放免密
+	Name  string `json:"name"`  // 存在高危 sudo 配置（NOPASSWD）
+	Desc  string `json:"desc"`  // 存在任意命令 sudo 配置，建议仅对必要命令开放免密
 	Level string `json:"level"` // danger / warn / info
 	Page  string `json:"page"`  // 前往：跳哪个页面
 	Fix   string `json:"fix"`   // 可一键处理的动作，空表示只能人工处理
@@ -506,7 +506,7 @@ func checkupSummary() CheckupSummary {
 }
 
 type CheckupSummary struct {
-	Score  int   `json:"score"`
+	Score  int    `json:"score"`
 	Level  string `json:"level"`
 	Time   int64  `json:"time"`
 	Issues int    `json:"issues"`

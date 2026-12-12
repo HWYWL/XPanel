@@ -1,4 +1,4 @@
-/* 服务进程：全部进程 / 需要关注 / 开机自启（对齐牛管家三页结构） */
+/* 服务进程：全部进程 / 需要关注 / 开机自启 */
 'use strict';
 
 function svcTabFromHash() {
@@ -284,13 +284,13 @@ function svcAutoHtml() {
       <div class="state-title">${st.q ? '没有匹配的自启项' : '未读取到自启项'}</div>
       <div class="state-desc">${st.q ? '换个关键词试试。' : '当前环境没有可管理的 systemd 服务或容器自启配置，也可能是权限不足。'}</div></div>`
       : list.map((a) => `<div class="auto-row">
-        <span class="auto-ico k-${esc(a.kind)}">${a.kind === 'docker' ? ico('docker', 14) : a.kind === 'fnos' ? ico('server', 14) : ico('settings', 13)}</span>
+        <span class="auto-ico k-${esc(a.kind)}">${a.kind === 'docker' ? ico('docker', 14) : ico('settings', 13)}</span>
         <div class="auto-main">
           <div class="auto-line">
             ${a.important ? `<span class="auto-imp" title="关掉会影响系统或核心功能">${ico('alert', 12)}</span>` : ''}
             <b class="auto-name">${esc(a.name)}</b>
             ${a.advice === 'disable' ? '<span class="chip warn">建议禁用</span>' : ''}
-            <span class="chip plain">${a.type === 'docker' ? '容器' : a.kind === 'fnos' ? '飞牛' : '服务'}</span>
+            <span class="chip plain">${a.type === 'docker' ? '容器' : '服务'}</span>
             ${a.state === 'failed' ? '<span class="chip danger">启动失败</span>' : a.state === 'active' || a.state === 'running' ? '' : a.state ? '<span class="chip plain">未运行</span>' : ''}
             <span class="auto-desc" title="${esc(a.what || '')}">${esc(a.what || '')}</span>
           </div>

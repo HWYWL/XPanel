@@ -33,10 +33,10 @@ type Iface struct {
 }
 
 var (
-	rateMu   sync.Mutex
-	lastRate map[string]netCounters
+	rateMu    sync.Mutex
+	lastRate  map[string]netCounters
 	lastRateT = time.Now()
-	rateOut  = map[string][2]float64{}
+	rateOut   = map[string][2]float64{}
 )
 
 func interfaces() []Iface {

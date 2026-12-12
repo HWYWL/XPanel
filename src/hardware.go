@@ -76,4 +76,3 @@ func systemdUnits() []Unit {
 	}
 	return rows
 }
-

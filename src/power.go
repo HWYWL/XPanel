@@ -27,20 +27,20 @@ type PowerRange struct {
 }
 
 type PowerCfg struct {
-	Price   float64      `json:"price"`
-	TierOn  bool         `json:"tier_on"`
-	Tiers   []PowerTier  `json:"tiers"`
-	TouOn   bool         `json:"tou_on"`
-	Ranges  []PowerRange `json:"ranges"`
+	Price  float64      `json:"price"`
+	TierOn bool         `json:"tier_on"`
+	Tiers  []PowerTier  `json:"tiers"`
+	TouOn  bool         `json:"tou_on"`
+	Ranges []PowerRange `json:"ranges"`
 }
 
 var (
-	powerMu     sync.Mutex
-	powerCfg    *PowerCfg
-	raplPrev    uint64
-	raplPrevAt  time.Time
-	raplLastW   float64
-	lastPowerW  float64
+	powerMu    sync.Mutex
+	powerCfg   *PowerCfg
+	raplPrev   uint64
+	raplPrevAt time.Time
+	raplLastW  float64
+	lastPowerW float64
 )
 
 func defaultPowerCfg() PowerCfg {
@@ -439,35 +439,35 @@ func powerDetail() map[string]any {
 	yearCost := yearKWh * ap
 
 	return map[string]any{
-		"source":          map[bool]string{true: "rapl", false: "estimate"}[envHasRAPL()],
-		"rapl_ok":         envHasRAPL(),
-		"model":           model,
-		"model_label":     label,
-		"cpu_w":           cpuW,
-		"disk_w":          diskW,
-		"base_w":          baseW,
-		"total_w":         round2(cpuW + diskW + baseW),
-		"current_w":       round2(lastW),
-		"disk_spinning":   spinning,
-		"disk_total":      total,
-		"price_per_kwh":   cfg.Price,
-		"tier_on":         cfg.TierOn,
-		"tiers":           cfg.Tiers,
-		"tou_on":          cfg.TouOn,
-		"ranges":          cfg.Ranges,
-		"now_price":       nowP,
-		"now_kind":        nowKind,
-		"avg_price":       round2(ap),
-		"today_kwh":       round3(todayKWh),
-		"today_cost":      round3(todayCost),
-		"month_kwh":       round3(monthKWh),
-		"month_cost":      round3(monthCost),
-		"est_month_kwh":   round3(estMonthKWh),
-		"est_month_cost":  round3(estMonthCost),
-		"year_kwh":        round3(yearKWh),
-		"year_cost":       round3(yearCost),
-		"avg_w":           round2(avgW),
-		"sample_count":    len(samples),
+		"source":         map[bool]string{true: "rapl", false: "estimate"}[envHasRAPL()],
+		"rapl_ok":        envHasRAPL(),
+		"model":          model,
+		"model_label":    label,
+		"cpu_w":          cpuW,
+		"disk_w":         diskW,
+		"base_w":         baseW,
+		"total_w":        round2(cpuW + diskW + baseW),
+		"current_w":      round2(lastW),
+		"disk_spinning":  spinning,
+		"disk_total":     total,
+		"price_per_kwh":  cfg.Price,
+		"tier_on":        cfg.TierOn,
+		"tiers":          cfg.Tiers,
+		"tou_on":         cfg.TouOn,
+		"ranges":         cfg.Ranges,
+		"now_price":      nowP,
+		"now_kind":       nowKind,
+		"avg_price":      round2(ap),
+		"today_kwh":      round3(todayKWh),
+		"today_cost":     round3(todayCost),
+		"month_kwh":      round3(monthKWh),
+		"month_cost":     round3(monthCost),
+		"est_month_kwh":  round3(estMonthKWh),
+		"est_month_cost": round3(estMonthCost),
+		"year_kwh":       round3(yearKWh),
+		"year_cost":      round3(yearCost),
+		"avg_w":          round2(avgW),
+		"sample_count":   len(samples),
 	}
 }
 

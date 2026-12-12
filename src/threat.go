@@ -447,7 +447,7 @@ func buildSecIssues() []SecIssue {
 			Fix: []string{
 				"nft list ruleset        # 查看是否有规则",
 				"iptables -S             # 或看 iptables",
-				"# 飞牛的网络设置里开启防火墙后，规则会自动下发",
+				"# 在系统的防火墙管理工具里开启后，规则会自动下发",
 			},
 			Page: "security", Auto: true,
 		})
@@ -678,25 +678,25 @@ func dayLabel(t time.Time) string {
 // ---------------- 总览 ----------------
 
 type SecOverview struct {
-	Score      int        `json:"score"`
-	Level      string     `json:"level"`
-	LevelText  string     `json:"level_text"`
-	Title      string     `json:"title"`
-	Ports      int        `json:"ports"`
-	Failed     int        `json:"failed"`
-	Quarantine int        `json:"quarantine"`
-	Banned     int        `json:"banned"`
-	Doors      []Door     `json:"doors"`
-	Issues     []SecIssue `json:"issues"`
-	Ignored    []SecIssue `json:"ignored"`
-	Warnings   int        `json:"warnings"`
-	Checks     int        `json:"checks"`
+	Score      int          `json:"score"`
+	Level      string       `json:"level"`
+	LevelText  string       `json:"level_text"`
+	Title      string       `json:"title"`
+	Ports      int          `json:"ports"`
+	Failed     int          `json:"failed"`
+	Quarantine int          `json:"quarantine"`
+	Banned     int          `json:"banned"`
+	Doors      []Door       `json:"doors"`
+	Issues     []SecIssue   `json:"issues"`
+	Ignored    []SecIssue   `json:"ignored"`
+	Warnings   int          `json:"warnings"`
+	Checks     int          `json:"checks"`
 	Realtime   RealtimeConf `json:"realtime"`
-	Watching   int        `json:"watching"`
-	Blocked    int        `json:"blocked"`
+	Watching   int          `json:"watching"`
+	Blocked    int          `json:"blocked"`
 	Events     []BlockEvent `json:"events"`
-	Trend      []int      `json:"trend"`
-	CheckedAt  int64      `json:"checked_at"`
+	Trend      []int        `json:"trend"`
+	CheckedAt  int64        `json:"checked_at"`
 }
 
 func secOverview() SecOverview {
@@ -712,9 +712,9 @@ func secOverview() SecOverview {
 	level, levelText, title := "pass", "良好", "一切正常"
 	switch {
 	case score < 60:
-		level, levelText, title = "danger", "需要处理", "有 " + strconv.Itoa(warns) + " 项高风险，建议今天处理"
+		level, levelText, title = "danger", "需要处理", "有 "+strconv.Itoa(warns)+" 项高风险，建议今天处理"
 	case warns > 0:
-		level, levelText, title = "warn", "良好", "整体还好，有 " + strconv.Itoa(warns) + " 项建议调整"
+		level, levelText, title = "warn", "良好", "整体还好，有 "+strconv.Itoa(warns)+" 项建议调整"
 	}
 
 	ports := exposedPorts()
@@ -837,7 +837,7 @@ func secOverview() SecOverview {
 		Score: score, Level: level, LevelText: levelText, Title: title,
 		Ports: len(ports), Failed: failedLogins24h(), Quarantine: len(st.Quarantine), Banned: bannedIPs(),
 		Doors: doors, Issues: pending, Ignored: hidden, Warnings: warns,
-		Checks: len(all) + 6,
+		Checks:   len(all) + 6,
 		Realtime: st.RT, Watching: watching, Blocked: len(st.Blocked), Events: events,
 		CheckedAt: time.Now().Unix(),
 	}
@@ -1224,9 +1224,9 @@ func apiSecRealtime(w http.ResponseWriter, r *http.Request) {
 			st.Blocked = []BlockEvent{}
 		}
 		ok(w, map[string]any{
-			"conf":   st.RT,
-			"spaces": scanSpaces(st.RT.Spaces),
-			"blocked": st.Blocked,
+			"conf":     st.RT,
+			"spaces":   scanSpaces(st.RT.Spaces),
+			"blocked":  st.Blocked,
 			"watching": watchingCount(st.RT),
 		})
 		return
@@ -1370,7 +1370,6 @@ func apiSecTimeline(w http.ResponseWriter, r *http.Request) {
 		"snap":     st.Snap,
 	})
 }
-
 
 // watchingCount 实时防护实际在盯的存储空间数量
 func watchingCount(c RealtimeConf) int {

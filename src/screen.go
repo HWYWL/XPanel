@@ -156,7 +156,7 @@ func diskRates() []DiskIOSpeed {
 }
 
 // blockDevicesAll 比硬盘页那份更全：带上 eMMC 的 boot0/boot1 与阵列，
-// 大屏的「硬盘状态」表才有内容可列（与牛管家一致）。
+// 大屏的「硬盘状态」表才有内容可列。
 func blockDevicesAll() []DiskDev {
 	entries, err := os.ReadDir("/sys/block")
 	if err != nil {
@@ -247,7 +247,7 @@ func tcpEstablished() (all, ext int) {
 		}
 		lines := strings.Split(string(b), "\n")
 		// 先收监听端口：只有「连到本机监听端口」的才算外部访问，
-		// 否则会把 NAS 自己出网的连接也算成外部来访（CowButler 就常连着云端）。
+		// 否则会把本机自己出网的连接也算成外部来访（面板自身也会常连着云端）。
 		listen := map[string]bool{}
 		for i := 1; i < len(lines); i++ {
 			f := strings.Fields(lines[i])
@@ -358,7 +358,7 @@ func refreshGeo(ip string) {
 	url := fmt.Sprintf(api, ip)
 	body, err := geoFetch(url)
 	if err != nil {
-		// Go 的 http 在某些 fnOS 环境里连上却不回包（curl 却正常），兜一层 curl
+		// Go 的 http 在某些精简系统上连上却不回包（curl 却正常），兜一层 curl
 		body, err = exec.Command("curl", "-s", "-m", "6", "--max-time", "6", url).Output()
 	}
 	if err != nil {

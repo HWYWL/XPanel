@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net"
 	"os/exec"
 	"strings"
 	"time"
@@ -49,4 +50,13 @@ func runCmd(name string, args ...string) (string, error) {
 func hasCmd(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
+}
+
+// isPrivateIP 判断是否内网 / 本机地址：登录限流与首次设置放行都以它为准。
+func isPrivateIP(ip string) bool {
+	p := net.ParseIP(ip)
+	if p == nil {
+		return false
+	}
+	return p.IsPrivate() || p.IsLoopback() || p.IsLinkLocalUnicast()
 }

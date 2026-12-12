@@ -1,5 +1,5 @@
 /* 威胁防护：安全总览 / 扫描与隔离 / 实时防护 / 变化时间线
-   结构对齐参考应用（牛管家），数据全部来自本机。 */
+   数据全部来自本机。 */
 
 const SEC_TABS = [
   ['overview', '安全总览', 'shield'],
@@ -376,7 +376,7 @@ document.addEventListener('click', async (e) => {
        <div class="pre" id="secCmdBox">${esc(secCmdText(it))}</div>
        <div class="tiny muted" style="margin-top:10px">${auto
         ? '为避免改坏正在运行的系统，这里只给出改法，复制到终端执行即可；改前建议先备份原文件。'
-        : '在终端里执行，或在飞牛的文件管理里改对应配置。'}</div>
+        : '在终端里执行，或直接改对应的配置文件。'}</div>
        <div style="margin-top:10px"><button class="btn btn-sm" data-copy="1">复制命令</button></div>`);
     const btn = $('#modalRoot').querySelector('[data-copy]');
     if (btn) btn.onclick = () => {

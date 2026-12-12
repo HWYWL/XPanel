@@ -1,4 +1,4 @@
-/* 软件设置：照牛管家「软件设置」四页签复刻（通用 / 通知 / AI 助手 / 网络） */
+/* 软件设置：通用 / 通知 / AI 助手 / 网络 四页签 */
 
 const ST2 = {
   root: null,
@@ -146,7 +146,7 @@ function st2GeneralTab() {
   return st2NavCard() + st2AccountCard() + st2ScreenCard() + st2MaintCard();
 }
 
-// 账号：XPanel 自带登录（不像飞牛版靠网关），所以改密码和退出要有个正经入口
+// 账号：XPanel 自带登录，所以改密码和退出要有个正经入口
 function st2AccountCard() {
   // 关掉登录的部署（XPANEL_NO_AUTH=1）不该出现改密码/退出这些点不动的按钮
   if (typeof AUTH !== 'undefined' && AUTH.no_auth) return '';
@@ -179,11 +179,10 @@ function st2NavCard() {
     const items = g.items.map((n) => {
       const lock = ST2_LOCKED.includes(n.id);
       const on = lock || !hidden.includes(n.id);
-      const noCap = capBlocked(n.id);
-      return `<label class="st2-nvi ${on ? 'on' : ''} ${lock ? 'lock' : ''} ${noCap ? 'nocap' : ''}" title="${lock ? '固定显示，不能隐藏' : (noCap ? '当前环境不支持，点进去会说明原因和替代做法' : (on ? '点一下隐藏' : '已隐藏，点一下显示回来'))}">
+      return `<label class="st2-nvi ${on ? 'on' : ''} ${lock ? 'lock' : ''}" title="${lock ? '固定显示，不能隐藏' : (on ? '点一下隐藏' : '已隐藏，点一下显示回来')}">
         <input type="checkbox" ${on ? 'checked' : ''} ${lock ? 'disabled' : ''} data-act="st2-nav" data-id="${n.id}">
         <span class="st2-nvi-ic">${ico(n.ico, 14)}</span><span class="st2-nvi-n">${esc(n.name)}</span>
-        ${lock ? '<span class="st2-nvi-lock">固定</span>' : (noCap ? '<span class="st2-nvi-lock">环境不支持</span>' : '')}
+        ${lock ? '<span class="st2-nvi-lock">固定</span>' : ''}
       </label>`;
     }).join('');
     return `<div class="st2-nvg">${g.group ? `<div class="st2-nvgt">${esc(g.group)}</div>` : ''}<div class="st2-nvgi">${items}</div></div>`;
@@ -191,7 +190,7 @@ function st2NavCard() {
   return `<div class="card st2-card">
     <div class="st2-card-h">
       <div><div class="st2-card-t">${ico('settings', 14)}左侧菜单显示哪些</div>
-        <div class="st2-card-s">用不到的页面点一下就隐藏，再点显示回来；首页 / 软件设置 / 关于固定显示。标「环境不支持」的几页依赖飞牛 fnOS，点进去会说明原因和替代做法</div></div>
+        <div class="st2-card-s">用不到的页面点一下就隐藏，再点显示回来；首页 / 软件设置 / 关于固定显示</div></div>
       <div class="st2-card-a">${hidden.length ? `<span class="st2-cnt">已隐藏 ${hidden.length} 项</span><button class="st2-act" data-act="st2-nav-all">全部显示</button>` : ''}</div>
     </div>
     <div class="st2-nvgroups">${groups}</div>

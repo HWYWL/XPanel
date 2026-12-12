@@ -56,23 +56,23 @@ type NDFix struct {
 }
 
 type NDReachResp struct {
-	Total     int      `json:"total"`
-	OK        int      `json:"ok"`
-	Down      int      `json:"down"`
-	Affected  int      `json:"affected"`
-	Verdict   string   `json:"verdict"`
-	Sub       string   `json:"sub"`
-	Reasons   []string `json:"reasons"`
-	Sites     []NDSite `json:"sites"`
-	Trend     []int    `json:"trend"`
-	Labels    []string `json:"labels"`
-	LastAt    string   `json:"last_at"`
-	MaxLat    int      `json:"max_lat"`
-	AvgLat    int      `json:"avg_lat"`
-	Checked   bool     `json:"checked"`
-	HostsOn   bool     `json:"hosts_on"`
+	Total     int          `json:"total"`
+	OK        int          `json:"ok"`
+	Down      int          `json:"down"`
+	Affected  int          `json:"affected"`
+	Verdict   string       `json:"verdict"`
+	Sub       string       `json:"sub"`
+	Reasons   []string     `json:"reasons"`
+	Sites     []NDSite     `json:"sites"`
+	Trend     []int        `json:"trend"`
+	Labels    []string     `json:"labels"`
+	LastAt    string       `json:"last_at"`
+	MaxLat    int          `json:"max_lat"`
+	AvgLat    int          `json:"avg_lat"`
+	Checked   bool         `json:"checked"`
+	HostsOn   bool         `json:"hosts_on"`
 	Proposals []NDProposal `json:"proposals"`
-	FixNote   string   `json:"fix_note"`
+	FixNote   string       `json:"fix_note"`
 }
 
 var ndSiteDefs = []NDSite{
@@ -383,7 +383,7 @@ func ndReachView() NDReachResp {
 const ndHostsMark = "# >>> XPanel · 网络工具 域名解析优化 >>>"
 const ndHostsEnd = "# <<< XPanel · 网络工具 域名解析优化 <<<"
 
-// 改名前的标记块（当时写的还是「飞牛面板」）：认得出、也删得掉，别把老块留在 /etc/hosts 里
+// 历史标记块（更名前的版本写过另一种抬头）：认得出、也删得掉，别把老块留在 /etc/hosts 里
 var ndHostsLegacy = [][2]string{
 	{"# >>> 飞牛面板 · 网络工具 域名解析优化 >>>", "# <<< 飞牛面板 · 网络工具 域名解析优化 <<<"},
 }
@@ -487,23 +487,23 @@ func apiNDReachFix(w http.ResponseWriter, r *http.Request) {
 /* ---------------- 带宽测速 ---------------- */
 
 type NDSpeed struct {
-	Running  bool      `json:"running"`
-	Phase    string    `json:"phase"`
-	Err      string    `json:"err"`
-	Dl       float64   `json:"dl"`
-	Ul       float64   `json:"ul"`
-	PeakDl   float64   `json:"peak_dl"`
-	PeakUl   float64   `json:"peak_ul"`
-	Avg      float64   `json:"avg"`
-	Bytes    uint64    `json:"bytes"`
-	Ping     float64   `json:"ping"`
-	Jitter   float64   `json:"jitter"`
-	Loss     float64   `json:"loss"`
-	Server   string    `json:"server"`
-	Mode     string    `json:"mode"`
-	Points   [][2]float64 `json:"points"` // [dl, ul] 每点
-	PointAt  int64     `json:"point_at"`
-	LastAt   string    `json:"last_at"`
+	Running bool         `json:"running"`
+	Phase   string       `json:"phase"`
+	Err     string       `json:"err"`
+	Dl      float64      `json:"dl"`
+	Ul      float64      `json:"ul"`
+	PeakDl  float64      `json:"peak_dl"`
+	PeakUl  float64      `json:"peak_ul"`
+	Avg     float64      `json:"avg"`
+	Bytes   uint64       `json:"bytes"`
+	Ping    float64      `json:"ping"`
+	Jitter  float64      `json:"jitter"`
+	Loss    float64      `json:"loss"`
+	Server  string       `json:"server"`
+	Mode    string       `json:"mode"`
+	Points  [][2]float64 `json:"points"` // [dl, ul] 每点
+	PointAt int64        `json:"point_at"`
+	LastAt  string       `json:"last_at"`
 }
 
 type NDSpeedHist struct {
@@ -992,16 +992,16 @@ type NDTrafficRow struct {
 }
 
 type NDTrafficResp struct {
-	Running  bool           `json:"running"`
-	Since    string         `json:"since"`
-	TodayUp  uint64         `json:"today_up"`
-	TodayDn  uint64         `json:"today_dn"`
-	TotalUp  uint64         `json:"total_up"`
-	TotalDn  uint64         `json:"total_dn"`
-	Hourly   []NDTrafficRow `json:"hourly"`
-	Procs    []NDTrafficRow `json:"procs"`
-	Remotes  []NDTrafficRow `json:"remotes"`
-	Series   []NDTrafficRow `json:"series"`
+	Running bool           `json:"running"`
+	Since   string         `json:"since"`
+	TodayUp uint64         `json:"today_up"`
+	TodayDn uint64         `json:"today_dn"`
+	TotalUp uint64         `json:"total_up"`
+	TotalDn uint64         `json:"total_dn"`
+	Hourly  []NDTrafficRow `json:"hourly"`
+	Procs   []NDTrafficRow `json:"procs"`
+	Remotes []NDTrafficRow `json:"remotes"`
+	Series  []NDTrafficRow `json:"series"`
 }
 
 type ndTrafficStore struct {
@@ -1019,10 +1019,10 @@ type ndTrafficStore struct {
 }
 
 var (
-	tfMu     sync.Mutex
-	tfStore  = ndTrafficStore{Hours: []NDTrafficRow{}, Procs: []NDTrafficRow{}, Remotes: []NDTrafficRow{}, Series: []NDTrafficRow{}}
-	tfReady  bool
-	tfPrevIf map[string][2]uint64
+	tfMu       sync.Mutex
+	tfStore    = ndTrafficStore{Hours: []NDTrafficRow{}, Procs: []NDTrafficRow{}, Remotes: []NDTrafficRow{}, Series: []NDTrafficRow{}}
+	tfReady    bool
+	tfPrevIf   map[string][2]uint64
 	tfSeriesAt time.Time
 	tfSaveAt   time.Time
 )
@@ -1067,10 +1067,10 @@ func apiNDTraffic(w http.ResponseWriter, r *http.Request) {
 		Running: tfStore.Running, Since: tfStore.Since,
 		TodayUp: tfStore.TodayUp, TodayDn: tfStore.TodayDn,
 		TotalUp: tfStore.TotalUp, TotalDn: tfStore.TotalDn,
-		Hourly: append([]NDTrafficRow{}, tfStore.Hours...),
-		Procs:  append([]NDTrafficRow{}, tfStore.Procs...),
+		Hourly:  append([]NDTrafficRow{}, tfStore.Hours...),
+		Procs:   append([]NDTrafficRow{}, tfStore.Procs...),
 		Remotes: append([]NDTrafficRow{}, tfStore.Remotes...),
-		Series: append([]NDTrafficRow{}, tfStore.Series...),
+		Series:  append([]NDTrafficRow{}, tfStore.Series...),
 	}
 	tfMu.Unlock()
 	ok(w, resp)
@@ -1210,11 +1210,11 @@ func tfTrim(rows *[]NDTrafficRow, n int) {
 /* ---------------- 路由追踪 ---------------- */
 
 type NDHop struct {
-	N     int      `json:"n"`
-	IP    string   `json:"ip"`
-	RTT   []string `json:"rtt"`
-	Note  string   `json:"note"`
-	Geo   string   `json:"geo"`
+	N    int      `json:"n"`
+	IP   string   `json:"ip"`
+	RTT  []string `json:"rtt"`
+	Note string   `json:"note"`
+	Geo  string   `json:"geo"`
 }
 
 func apiNDTrace(w http.ResponseWriter, r *http.Request) {
@@ -1538,10 +1538,10 @@ type NDDevice struct {
 }
 
 var (
-	lanMu    sync.Mutex
-	lanList  []NDDevice
-	lanAt    time.Time
-	lanBusy  bool
+	lanMu   sync.Mutex
+	lanList []NDDevice
+	lanAt   time.Time
+	lanBusy bool
 )
 
 func apiNDLan(w http.ResponseWriter, r *http.Request) {

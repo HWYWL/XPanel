@@ -57,14 +57,6 @@ func main() {
 	startDkSampler()
 	startSpaceCron()
 	startNotifyCron()
-	// 快捷桌面只存在于飞牛：普通 Linux 上跳过，别白跑一遍
-	if plat.FnOS {
-		go func() {
-			time.Sleep(3 * time.Second)
-			qdReconcile()
-			qdRestoreIcons()
-		}()
-	}
 	startupCheckup()
 	// 预热：公网 IP 要串外网（最坏 7 秒），Docker 概览要跑 docker CLI（2~4 秒），
 	// 都放到后台，用户点开首页时不用等冷启动。
@@ -115,7 +107,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("listen %s: %v", *listen, err)
 	}
-	log.Printf("XPanel %s listening %s（飞牛环境=%v）", version, *listen, plat.FnOS)
+	log.Printf("XPanel %s listening %s", version, *listen)
 	go func() { errs <- (&http.Server{Handler: handler}).Serve(ln) }()
 	log.Fatal(<-errs)
 }
@@ -156,22 +148,6 @@ func registerAuthRoutes(mux *http.ServeMux) {
 	j("/api/auth/password", apiAuthPassword)
 }
 
-// 平台能力：前端用它决定导航显示哪些页、以及给不可用的页面写什么空态
-func apiPlatform(w http.ResponseWriter, r *http.Request) {
-	caps := make([]map[string]any, 0, 4)
-	for _, c := range capsAll() {
-		caps = append(caps, map[string]any{
-			"key": c.key, "name": c.name, "ok": capEnabled(c),
-			"why": c.why, "instead": c.instead,
-		})
-	}
-	ok(w, map[string]any{
-		"fnos": plat.FnOS, "vol_root": plat.VolRoot,
-		"app_id": plat.AppID, "version": version,
-		"caps": caps,
-	})
-}
-
 func registerAPI(mux *http.ServeMux) {
 	h := func(path string, fn func(http.ResponseWriter, *http.Request)) {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
@@ -183,17 +159,6 @@ func registerAPI(mux *http.ServeMux) {
 					writeJSON(w, 500, map[string]any{"ok": false, "error": fmt.Sprint(rec)})
 				}
 			}()
-			fn(w, r)
-		})
-	}
-
-	// hFn 给「只有飞牛才有」的接口：环境不支持时直接回一句人话，不让它去读不存在的路径
-	hFn := func(path string, c capability, fn func(http.ResponseWriter, *http.Request)) {
-		h(path, func(w http.ResponseWriter, r *http.Request) {
-			if err := requireFnOS(c); err != nil {
-				fail(w, err)
-				return
-			}
 			fn(w, r)
 		})
 	}
@@ -260,18 +225,6 @@ func registerAPI(mux *http.ServeMux) {
 	h("/api/docker/updates/check", apiDkUpdatesCheck)
 	h("/api/docker/dirlist", apiDkDirList)
 
-	// 快捷桌面（飞牛桌面图标）
-	hFn("/api/docker/desktop", capQuickDesk, apiQdDesk)
-	hFn("/api/docker/desktop/toggle", capQuickDesk, apiQdToggle)
-	hFn("/api/docker/desktop/place", capQuickDesk, apiQdPlace)
-	hFn("/api/docker/desktop/ports", capQuickDesk, apiQdPorts)
-	hFn("/api/docker/desktop/icon", capQuickDesk, apiQdIcon)
-	hFn("/api/docker/desktop/icon/auto", capQuickDesk, apiQdIconAuto)
-	hFn("/api/docker/desktop/icon/path", capQuickDesk, apiQdIconPath)
-	hFn("/api/docker/desktop/icon/data", capQuickDesk, apiQdIconData)
-	hFn("/api/docker/desktop/dirlist", capQuickDesk, apiQdDirList)
-	hFn("/api/docker/icon", capQuickDesk, apiQdCtrIcon)
-	hFn("/api/docker/desktop/view", capQuickDesk, apiQdView)
 	h("/api/services", apiServices)
 	h("/api/services/act", apiSvcAct)
 	h("/api/network", apiNetwork)
@@ -322,26 +275,14 @@ func registerAPI(mux *http.ServeMux) {
 	h("/api/space/trash/restore", apiSpTrashRestore)
 	h("/api/space/trash/purge", apiSpTrashPurge)
 	h("/api/space/maint", apiSpMaint)
-	hFn("/api/apps", capAppStore, apiApps)
-	hFn("/api/appicon", capAppStore, apiAppIcon)
-
-	// 应用商店（多软件源：默认 fnOS Apps，可增删改）
-	hFn("/api/appstore/list", capAppStore, apiStList)
 	h("/api/update/check", apiUpdateCheck)
-	hFn("/api/appstore/installed", capAppStore, apiStInstalled)
-	hFn("/api/appstore/config", capAppStore, apiStConfig)
-	hFn("/api/appstore/install", capAppStore, apiStInstall)
-	hFn("/api/appstore/upgrade", capAppStore, apiStUpgrade)
-	hFn("/api/appstore/uninstall", capAppStore, apiStUninstall)
-	hFn("/api/appstore/task", capAppStore, apiStTask)
-	hFn("/api/appstore/icon", capAppStore, apiStIcon)
 	h("/api/notify", apiNotify)
 	h("/api/notify/read", apiNotifyRead)
 	h("/api/notify/process", apiNotifyProcess)
 	h("/api/notify/clear", apiNotifyClear)
 	h("/api/settings", apiSettings)
 	h("/api/settings/save", apiSettingsSave)
-	// 软件设置（照牛管家四页签：通用 / 通知 / AI 助手 / 网络）
+	// 软件设置（通用 / 通知 / AI 助手 / 网络 四页签）
 	h("/api/settings2", apiSettings2)
 	h("/api/notify/channels", apiChList)
 	h("/api/notify/channels/save", apiChSave)
@@ -360,17 +301,11 @@ func registerAPI(mux *http.ServeMux) {
 	h("/api/diag/export", apiDiagExport)
 	h("/api/migrate/export", apiMigrateExport)
 	h("/api/migrate/import", apiMigrateImport)
-	hFn("/api/remote", capGateway, apiRemote)
-	hFn("/api/remote/overview", capGateway, apiRemoteOverview)
-	hFn("/api/remote/tunnels", capGateway, apiRemoteTunnels)
-	hFn("/api/remote/cert/export", capGateway, apiRemoteCertExport)
-	hFn("/api/remote/ip/refresh", capGateway, apiRemoteIPRefresh)
 	h("/api/ssh/hosts", apiSshHosts)
 	h("/api/ssh/host/save", apiSshHostSave)
 	h("/api/ssh/host/delete", apiSshHostDelete)
 	h("/api/ssh/test", apiSshTest)
 	h("/api/about", apiAbout)
-	h("/api/platform", apiPlatform)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

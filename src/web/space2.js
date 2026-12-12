@@ -1,4 +1,4 @@
-/* XPanel · 空间分析（照牛管家 CowButler 的空间分析页复刻）
+/* XPanel · 空间分析
    四个页签：谁占地方 / 能删的 / 回收站 / 增长。
    数据来源：打开页面只读缓存（/api/space/overview + /api/space/summary），
    只有点「分析这个卷 / 重新分析」才会扫盘（/api/space/scan，后台跑 + 轮询进度）。 */
@@ -31,7 +31,7 @@ Object.keys(SX_FKIND).forEach((k) => {
   SX_FKIND[k].ext.split(/\s+/).forEach((e) => { if (e) SX_FEXT[e] = k; });
 });
 
-/* 按类型的配色（与牛管家一致） */
+/* 按类型的配色 */
 const SX_CAT_COLOR = {
   video: '#2563eb', photo: '#0f9d58', audio: '#6f5ce8', ebook: '#0fc6c2', doc: '#d98324',
   archive: '#d98324', program: '#c23c93', backup: '#14a9a2', cache: '#7c8798', other: '#d2d7e1',
@@ -633,7 +633,7 @@ function sxCandTab() {
       <span class="sp-link" data-act="sx-gosnap">去快照 →</span></div>
     <div class="sp-rc"><b>XPanel回收站 · ${sxBytes((SX.ov && SX.ov.trash) ? SX.ov.trash.bytes : 0)}</b><div class="rs">你在这里删过的东西，${sxKeepText()}</div>
       <span class="sp-link" data-act="sx-tab" data-tab="trash">去回收站 →</span></div>
-    <div class="sp-rc"><b>飞牛回收站</b><div class="rs">飞牛文件管理里删的东西归飞牛管，面板不碰</div></div>
+    <div class="sp-rc"><b>系统回收站</b><div class="rs">文件管理器里删的东西归系统管，面板不碰</div></div>
   </div>`;
 }
 
@@ -665,7 +665,7 @@ function sxTrashTab() {
     <button class="btn btn-sm btn-danger" data-act="sx-purge" ${SX.busy || !t.count ? 'disabled' : ''}>清空回收站</button></div>
   ${body}
   <div class="sp-notice info" style="margin-top:12px"><b>这是XPanel自己的回收站</b>
-    <span class="n-t">和飞牛文件管理里的回收站不是同一个。在这里删的东西，去飞牛文件管理里找是找不到的；要找回来就在这里点「还原」。</span></div>
+    <span class="n-t">和系统文件管理器的回收站不是同一个。在这里删的东西，去文件管理器里找是找不到的；要找回来就在这里点「还原」。</span></div>
 
   <div class="sp-sec-h" style="margin-top:14px"><b>自动维护</b><span class="s">${m.saving ? '保存中…' : '改动即时生效'}</span></div>
   <div class="sp-maint">

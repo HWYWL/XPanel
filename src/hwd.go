@@ -59,10 +59,10 @@ type HwVolt struct {
 }
 
 type HwSensors struct {
-	Fans     []HwFan  `json:"fans"`
-	Temps    []HwTemp `json:"temps"`
-	Voltages []HwVolt `json:"voltages"`
-	Available bool    `json:"available"`
+	Fans      []HwFan  `json:"fans"`
+	Temps     []HwTemp `json:"temps"`
+	Voltages  []HwVolt `json:"voltages"`
+	Available bool     `json:"available"`
 }
 
 type HwNic struct {
@@ -323,18 +323,18 @@ func hwSystem() map[string]any {
 		return 0
 	}
 	return map[string]any{
-		"hostname":     hostname(),
-		"os_version":   osPrettyName(),
-		"kernel":       kernelRelease(),
-		"arch":         archName(),
-		"uptime_text":  uptimeText(),
-		"load1":        get3(0),
-		"load5":        get3(1),
-		"load15":       get3(2),
-		"proc_num":     nproc,
-		"service_num":  active,
-		"machine_id":   readTrim("/etc/machine-id"),
-		"boot_time":    bootTimeText(),
+		"hostname":    hostname(),
+		"os_version":  osPrettyName(),
+		"kernel":      kernelRelease(),
+		"arch":        archName(),
+		"uptime_text": uptimeText(),
+		"load1":       get3(0),
+		"load5":       get3(1),
+		"load15":      get3(2),
+		"proc_num":    nproc,
+		"service_num": active,
+		"machine_id":  readTrim("/etc/machine-id"),
+		"boot_time":   bootTimeText(),
 	}
 }
 

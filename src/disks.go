@@ -61,10 +61,9 @@ func diskUsages() []DiskUsage {
 		if !realFS[fstype] || seen[mount] {
 			continue
 		}
-		// 容器 overlay / 应用安装目录不该出现在「磁盘」列表里，按平台配置判断
+		// 容器 overlay 挂载不该出现在「磁盘」列表里
 		if strings.HasPrefix(mount, filepath.Join(plat.DockerDir, "overlay2")) ||
-			strings.HasPrefix(mount, plat.DockerDir+"/") ||
-			strings.HasPrefix(mount, plat.AppsDir+"/") {
+			strings.HasPrefix(mount, plat.DockerDir+"/") {
 			continue
 		}
 		var st syscall.Statfs_t
@@ -99,7 +98,7 @@ func diskUsages() []DiskUsage {
 		seenDev[dev] = mount
 		out = append(out, d)
 	}
-	// trimafs 是 fnOS 给存储卷做的 fuse 视图（/fs 与 /vol1 同容量同用量）。
+	// trimafs 是部分 NAS 系统给存储卷做的 fuse 视图（/fs 与真实卷同容量同用量）。
 	// /proc/mounts 里两者的先后顺序不固定，因此统一在收集完后按容量去重，
 	// 避免汇总容量时把同一块卷算两遍。
 	out = dropFuseMirror(out)

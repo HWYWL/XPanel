@@ -1,9 +1,9 @@
 package main
 
-/* 空间分析：照牛管家 CowButler 的「空间分析」页复刻。
-   页签四步：谁占地方 → 能删的 → 回收站 → 增长；数据只扫 /vol*，系统目录（@appcenter/@appdata 等）不进分析。
+/* 空间分析
+   页签四步：谁占地方 → 能删的 → 回收站 → 增长；数据只扫数据卷，系统保留目录（@appcenter/@appdata 等）不进分析。
 
-   接口（与牛管家同口径，前端照着搬）：
+   接口：
      GET  /api/space/overview            各卷状态 + 回收站计数（打开页面只调这一个）
      GET  /api/space/summary?path=/vol1  某卷的分析结果（纯读缓存，绝不扫盘）
      POST /api/space/scan         {path} 重新分析（唯一会读盘的入口，后台跑 + 进度轮询）
@@ -37,13 +37,13 @@ import (
 /* ---------------- 数据结构 ---------------- */
 
 type spNode struct {
-	N  string    `json:"n"`
-	S  int64     `json:"s"`
-	F  int64     `json:"f"`
-	D  int       `json:"d"`
-	W  int64     `json:"w,omitempty"`
-	WOK bool     `json:"w_ok,omitempty"`
-	Ch []*spNode `json:"ch,omitempty"`
+	N   string    `json:"n"`
+	S   int64     `json:"s"`
+	F   int64     `json:"f"`
+	D   int       `json:"d"`
+	W   int64     `json:"w,omitempty"`
+	WOK bool      `json:"w_ok,omitempty"`
+	Ch  []*spNode `json:"ch,omitempty"`
 
 	directS int64 // 本目录直属文件字节，聚合用
 	directF int64
@@ -81,16 +81,16 @@ type spOther struct {
 }
 
 type spSummary struct {
-	Path        string  `json:"path"`
-	ScannedAt   string  `json:"scanned_at"`
-	ElapsedMS   int64   `json:"elapsed_ms"`
-	Truncated   bool    `json:"truncated"`
-	Stale       bool    `json:"stale"`
-	Never       bool    `json:"never"`
-	Files       int64   `json:"files"`
-	Dirs        int64   `json:"dirs"`
-	TotalBytes  int64   `json:"total_bytes"`
-	Tree        *spNode `json:"tree"`
+	Path       string  `json:"path"`
+	ScannedAt  string  `json:"scanned_at"`
+	ElapsedMS  int64   `json:"elapsed_ms"`
+	Truncated  bool    `json:"truncated"`
+	Stale      bool    `json:"stale"`
+	Never      bool    `json:"never"`
+	Files      int64   `json:"files"`
+	Dirs       int64   `json:"dirs"`
+	TotalBytes int64   `json:"total_bytes"`
+	Tree       *spNode `json:"tree"`
 
 	EmptyFiles     []spFile `json:"empty_files"`
 	EmptyFileCount int      `json:"empty_file_count"`
@@ -112,9 +112,9 @@ type spSummary struct {
 	BaseBytes        int64 `json:"base_bytes"`
 	UnaccountedBytes int64 `json:"unaccounted_bytes"`
 
-	Categories []spCat            `json:"categories"`
-	Others     []spOther          `json:"others"`
-	TopFiles   []spFile           `json:"top_files"`
+	Categories []spCat             `json:"categories"`
+	Others     []spOther           `json:"others"`
+	TopFiles   []spFile            `json:"top_files"`
 	CatFiles   map[string][]spFile `json:"cat_files"`
 }
 
@@ -316,7 +316,7 @@ func spCatOf(name string) string {
 
 /* ---------------- 扫描 ---------------- */
 
-// 顶层系统目录不进分析（和牛管家一致：@appcenter/@appdata 等不统计，占用算进「快照与系统」）
+// 顶层系统目录不进分析（@appcenter/@appdata 等不统计，占用算进「快照与系统」）
 func spSkipTop(name string) bool {
 	switch name {
 	case "@appcenter", "@appdata", "@appconf", "@apphome", "@appmeta", "@apptemp",
@@ -899,10 +899,10 @@ func spGrowthOut() []spGrowOut {
 /* ---------------- 设置 ---------------- */
 
 type spCfg struct {
-	TrashAutoDays   int    `json:"trash_auto_days"`
-	GrowthWarnGB    int    `json:"dir_growth_warn_gb"`
-	AutoScan        bool   `json:"space_auto_scan"`
-	LastScan        string `json:"space_last_scan"`
+	TrashAutoDays int    `json:"trash_auto_days"`
+	GrowthWarnGB  int    `json:"dir_growth_warn_gb"`
+	AutoScan      bool   `json:"space_auto_scan"`
+	LastScan      string `json:"space_last_scan"`
 }
 
 func spCfgPath() string { return dataPath("space-cfg.json") }
@@ -1203,7 +1203,7 @@ func spTrashPurge(mount string) (int, int64) {
 	return n, freed
 }
 
-// 回收站保留策略：超期先标记通知一次，12 小时后再删（和牛管家一致，不留「已经删了才发现」）
+// 回收站保留策略：超期先标记通知一次，12 小时后再删（不留「已经删了才发现」）
 func spTrashAuto() {
 	c := spLoadCfg()
 	if c.TrashAutoDays <= 0 {

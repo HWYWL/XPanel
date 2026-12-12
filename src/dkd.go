@@ -1,6 +1,6 @@
 package main
 
-// Docker 管理页（对齐牛管家七页签：概览 / 容器 / Compose / 镜像 / 网络 / 操作记录 / 设置）
+// Docker 管理页（七页签：概览 / 容器 / Compose / 镜像 / 网络 / 操作记录 / 设置）
 // 数据全部来自 docker CLI 与 /etc/docker/daemon.json；本文件只做读 + 启停类写操作，
 // 不改容器配置、不重启 dockerd（除了镜像加速源同步，那一步会单独提示）。
 

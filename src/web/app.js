@@ -66,7 +66,7 @@ const ICO = {
   wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
 };
 
-function ico(name, size = 16, stroke = 1.6) {
+function ico(name, size = 16, stroke = 1.5) {
   const p = ICO[name] || ICO.info;
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 }
@@ -125,13 +125,7 @@ function flatSpark(p, w = 120, h = 26) {
 }
 
 /* ---------------- 导航 ---------------- */
-// 有些页整页依赖飞牛（应用商店走 appcenter 数据库、快捷桌面写飞牛桌面、
-// 公网直连读飞牛网关的 nginx）。剥出来跑在普通 Linux 上时这些能力不存在，
-// 导航里仍然保留这些入口（移除会让人以为功能坏了），点进去给带替代方案的空态；
-// 手机底部只有 4 个位置，那边会跳过不可用的页自动补位。
-const CAP_OF = { apps: 'appstore', quickdesk: 'quickdesk', cert: 'gateway', proxy: 'gateway' };
-let CAPS = {};   // key -> {ok, name, why, instead}
-let AUTH = { user: '', initialized: false, no_auth: false };  // 当前登录账号，设置页要用
+let AUTH = { user: '', initialized: false, no_auth: false };  // 当前登录账号，侧栏与设置页要用
 let authLeaving = false;
 function authGuard() {
   if (authLeaving) return;
@@ -143,40 +137,25 @@ function authGuard() {
   location.replace('login.html');   // 相对路径：挂着反代前缀时也不会跳丢
 }
 
-function capOf(page) {
-  const k = CAP_OF[page];
-  if (!k) return null;
-  return CAPS[k] || null;
-}
-function capBlocked(page) {
-  const c = capOf(page);
-  return !!(c && !c.ok);
-}
-
 const NAV = [
   { group: '', items: [{ id: 'home', name: '首页', ico: 'home' }] },
   { group: '看护', items: [
     { id: 'checkup', name: '一键体检', ico: 'checkup' },
     { id: 'security', name: '威胁防护', ico: 'shield' },
-    { id: 'network', name: '网络连接', ico: 'globe' },
+    { id: 'network', name: '连接监控', ico: 'globe' },
     { id: 'netdiag', name: '网络工具', ico: 'activity' },
     { id: 'services', name: '服务进程', ico: 'chart' },
     { id: 'notify', name: '通知中心', ico: 'bell' },
   ] },
-  { group: '设备', items: [
+  { group: '本机', items: [
     { id: 'disk', name: '硬盘存储', ico: 'disk' },
     { id: 'hardware', name: '硬件信息', ico: 'cpu' },
     { id: 'docker', name: 'Docker', ico: 'docker' },
-    { id: 'quickdesk', name: '快捷桌面', ico: 'grid' },
-    { id: 'apps', name: '应用商店', ico: 'store' },
     { id: 'cleanup', name: '系统清理', ico: 'trash' },
     { id: 'space', name: '空间分析', ico: 'scan' },
   ] },
-  { group: '远程访问', items: [
-    { id: 'remote', name: '访问总览', ico: 'gauge' },
+  { group: '远程', items: [
     { id: 'term', name: 'SSH 终端', ico: 'terminal' },
-    { id: 'cert', name: '公网直连', ico: 'link' },
-    { id: 'proxy', name: '内网穿透', ico: 'tunnel' },
   ] },
   { group: '系统', items: [
     { id: 'settings', name: '软件设置', ico: 'settings' },
@@ -185,14 +164,12 @@ const NAV = [
 ];
 const NAV_FLAT = NAV.flatMap((g) => g.items);
 
-// 飞牛桌面是把应用装在 iframe 窗口里打开的，窗口标题栏已经有"XPanel"，
-// 页面内再放一份品牌头就重复了。独立浏览器打开时仍然保留。
+// 页面被嵌在 iframe（例如从别的面板 / 桌面门户里打开）：窗口标题栏已有名字，
+// 页面内不再重复放一份品牌头。独立浏览器打开时仍然保留。
 (function detectFrame() {
   let framed = false;
   try { framed = window.self !== window.top; } catch (e) { framed = true; }
-  if (framed || location.pathname.indexOf('/app/') === 0) {
-    document.documentElement.classList.add('in-frame');
-  }
+  if (framed) document.documentElement.classList.add('in-frame');
 })();
 
 const S = {
@@ -216,8 +193,7 @@ let sheetOpen = false;
 function renderNav() {
   const hidden = new Set((S.settings && S.settings.nav_hidden) || []);
   $('#nav').innerHTML = NAV.map((g) => {
-    // 环境不支持的页面默认仍然出现（点进去看得到原因和替代做法），
-    // 嫌乱的可以在「软件设置 → 页面显示」里勾掉，那就落进 nav_hidden
+    // 首页 / 软件设置 / 关于固定显示，其余可以在「软件设置 → 页面显示」里勾掉
     const items = g.items.filter((i) => !hidden.has(i.id) || ['home', 'settings', 'about'].includes(i.id));
     if (!items.length) return '';
     return (g.group ? `<div class="nav-group-title">${g.group}</div>` : '') + items.map((i) => `
@@ -230,10 +206,9 @@ function renderNav() {
 
   // 移动端底部：4 个常用页 + 「更多」抽屉。当前页不在这 4 个里时，高亮落在「更多」上，
   // 这样不管跳到哪个页面，底部都有一处能说明"你现在在哪"。
-  // 手机上只放 4 个：应用商店在非飞牛环境不存在，按次选顺序补位
+  // 手机上只放 4 个常用页，其余进「更多」
   const MAIN_TAB = [['home', '首页', 'home'], ['checkup', '体检', 'checkup'], ['cleanup', '清理', 'trash'],
-    ['apps', '应用', 'store'], ['docker', '容器', 'docker'], ['term', '终端', 'terminal']]
-    .filter(([id]) => !capBlocked(id)).slice(0, 4);
+    ['docker', '容器', 'docker'], ['term', '终端', 'terminal']].slice(0, 4);
   const inMainTab = MAIN_TAB.some(([id]) => id === S.page);
   $('#mtab').innerHTML = MAIN_TAB
     .map(([id, name, ic]) => `<a class="${S.page === id ? 'active' : ''}" data-act="nav" data-page="${id}">${ico(ic, 18)}<span>${name}</span></a>`).join('') +
@@ -274,7 +249,10 @@ function moreSheetHTML() {
         </div>
         <button class="fs-x" data-act="more-close" aria-label="关闭">${ico('x', 16)}</button>
       </div>
-      <div class="fs-body">${body}</div>
+      <div class="fs-body">${body}
+        <div class="fs-acct"><span>${esc(AUTH.user || 'admin')}</span>
+          <button class="fs-out" type="button" data-act="logout">退出登录</button></div>
+      </div>
     </div>
   </div>`;
 }
@@ -360,7 +338,7 @@ function sheetDrag(sheet, mask) {
 }
 
 /* ---------------- API ---------------- */
-// 走飞牛统一网关时页面挂在 /app/com-yi-xiaofeiniu/ 下，接口要用相对前缀，不能用站点根路径
+// 挂在反向代理的子路径下时（/panel/ 之类），接口要用相对前缀，不能用站点根路径
 const API_BASE = location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
 
 async function api(path, opt) {
@@ -423,19 +401,6 @@ function pollStop(name) {
 }
 function pollStopAll() { Object.keys(POLL).forEach(pollStop); }
 
-// 被环境挡掉的页面：不装作坏了，也不装作能用——说清缺什么、能拿什么替代
-function capEmptyHTML(page) {
-  const c = capOf(page);
-  const name = (NAV_FLAT.find((n) => n.id === page) || {}).name || page;
-  return `<div class="sf-bar"><div class="sf-host"><span class="sf-name" style="font-size:15px">${esc(name)}</span>
-      <span class="sf-11">当前环境不支持</span></div><div class="sf-acts"></div></div>
-    <div class="card cap-empty">
-      <div class="cap-empty-t">${esc(name)} 需要飞牛 fnOS</div>
-      <div class="cap-empty-b">${esc(c.why)}。</div>
-      <div class="cap-empty-s"><b>可以改用：</b>${esc(c.instead)}。</div>
-    </div>`;
-}
-
 /* ---------------- 路由 ---------------- */
 function go(page, query) {
   S.page = page;
@@ -471,10 +436,6 @@ async function render(forceAnim) {
   // 回来又是一个新的，旧的那个永远占着一条连接。
   if (view.dataset.page === 'term' && page !== 'term' && typeof tmTeardown === 'function') tmTeardown();
   view.dataset.page = page;
-  if (capBlocked(page)) {
-    view.innerHTML = capEmptyHTML(page);
-    return;
-  }
   if (!fn && LAZY[page]) {
     /* 只有这一页用得到的脚本：进页面再取，取回来重新渲染 */
     view.innerHTML = skeleton(page);
@@ -640,20 +601,27 @@ function renderHome(view, d) {
     { key: 'temp', label: '温度', value: temp ? temp.toFixed(1) : '—', unit: temp ? '℃' : '', p: temp ? clamp((temp / 90) * 100, 0, 100) : 0, sub: '主板 ' + (temp ? temp.toFixed(0) : '—') + '℃ · ' + cpu.cores + ' 核 ' + esc(cpu.model || ''), stroke: temp >= 78 ? '#d94a4a' : temp >= 66 ? '#d98324' : '#2563eb', spark: sparkPath(hist, 'temp') || flatSpark(temp ? clamp((temp / 90) * 100, 0, 100) : 0) },
   ];
 
-  /* 首页五格信号灯直接吃 /api/overview 里的 remote_doors，和「访问总览」是同一份判定 */
-  const rds = d.remote_doors || [];
-  const rd = (k) => rds.find((x) => x.key === k) || { value: '—', s1: '', status: 'plain' };
-  // 后四格读的是飞牛网关（DDNS / 证书 / 反代 / 隧道），普通 Linux 上不存在这几个东西。
-  // 留着会显示成「未配置」——那是「用户没配」，不是「这台机器没有」，两者不能混。
-  const hasGw = !!(CAPS.gateway && CAPS.gateway.ok);
-  const ipTile = { k: 'ip', label: '公网 IP', value: rd('ip').value || d.public_ip || '未获取', mono: true, note: rd('ip').s1 || '出口地址', st: rd('ip').status };
-  const remoteTiles = hasGw ? [
-    ipTile,
-    { k: 'dns', label: '域名解析', value: rd('ddns').value || '—', note: rd('ddns').s1 || '未配置 DDNS', st: rd('ddns').status },
-    { k: 'cert', label: '证书', value: rd('cert').value || '—', note: rd('cert').s1 || '暂无证书', st: rd('cert').status },
-    { k: 'proxy', label: '反向代理', value: rd('proxy').value || '—', note: rd('proxy').s1 || '未启用', st: rd('proxy').status },
-    { k: 'tunnel', label: '内网穿透', value: rd('tunnel').value || '—', note: rd('tunnel').s1 || '未检测到隧道', st: rd('tunnel').status },
-  ] : [ipTile];
+  /* 首页三格「对外可见面」：公网 IP、对外端口、SSH 端口，全部来自 /api/overview */
+  const allPorts = d.ports || [];
+  const openPorts = allPorts.filter((p) => p.addr === '0.0.0.0' || p.addr === '::' || p.addr === '*');
+  const ssh = allPorts.find((p) => /ssh/i.test(p.process || ''));
+  const remoteTiles = [
+    {
+      k: 'ip', label: '公网 IP', mono: true, value: d.public_ip || '未获取',
+      note: d.public_ip ? '本机出口地址' : '没有取到，可能不通外网',
+      st: d.public_ip ? 'ok' : 'plain', stText: d.public_ip ? '已获取' : '未获取',
+    },
+    {
+      k: 'ports', label: '对外端口', value: String(openPorts.length), unit: '个',
+      note: '共 ' + allPorts.length + ' 个监听端口',
+      st: openPorts.length ? 'warn' : 'ok', stText: openPorts.length ? '注意暴露' : '未暴露',
+    },
+    {
+      k: 'ssh', label: 'SSH 端口', mono: !!ssh, value: ssh ? ssh.port : '未开放',
+      note: ssh ? (ssh.addr === '0.0.0.0' || ssh.addr === '::' ? '对所有网卡开放' : '仅监听 ' + ssh.addr) : '没有 sshd 在监听',
+      st: ssh ? 'ok' : 'plain', stText: ssh ? '已开启' : '未开启',
+    },
+  ];
 
   const dockerLines = [
     ['s-img', '镜像', fmtBytes(dk.img_bytes || 0)],
@@ -728,10 +696,10 @@ function renderHome(view, d) {
 
   <div class="sec hx-remote">
     ${remoteTiles.map((t) => `
-      <div class="hx-tile" ${hasGw ? `data-act="nav" data-page="${t.k === 'ip' ? 'remote' : t.k === 'dns' || t.k === 'cert' ? 'cert' : 'proxy'}"` : ''}>
-        <div class="hx-tile-h">${ico(t.k === 'ip' ? 'globe' : t.k === 'dns' ? 'link' : t.k === 'cert' ? 'key' : t.k === 'proxy' ? 'layers' : 'tunnel', 13)}${t.label}
-          <em class="chip ${t.st === 'ok' ? 'ok' : t.st === 'warn' ? 'warn' : 'plain'}" style="margin-left:auto;height:18px;line-height:18px">${t.st === 'ok' ? '正常' : t.st === 'warn' ? '待处理' : '未配置'}</em></div>
-        <div class="hx-tile-v ${t.mono ? 'mono' : ''} ${String(t.value).length > 15 ? 'sm' : ''}">${esc(t.value)}</div>
+      <div class="hx-tile">
+        <div class="hx-tile-h">${ico(t.k === 'ip' ? 'globe' : t.k === 'ports' ? 'list' : 'terminal', 13)}${t.label}
+          <em class="chip ${t.st === 'ok' ? 'ok' : t.st === 'warn' ? 'warn' : 'plain'}" style="margin-left:auto;height:18px;line-height:18px">${esc(t.stText)}</em></div>
+        <div class="hx-tile-v ${t.mono ? 'mono' : ''} ${String(t.value).length > 15 ? 'sm' : ''}">${esc(t.value)}<small>${esc(t.unit || '')}</small></div>
         <div class="hx-tile-f">${esc(t.note)}</div>
       </div>`).join('')}
   </div>

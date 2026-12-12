@@ -1,6 +1,6 @@
 package main
 
-/* 抓包：系统里没有 tcpdump（飞牛精简镜像不带），这里直接用 AF_PACKET 原始套接字
+/* 抓包：系统里不一定有 tcpdump，这里直接用 AF_PACKET 原始套接字
    自己收帧、自己写 pcap，下载下来 Wireshark 能直接打开。 */
 
 import (

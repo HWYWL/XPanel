@@ -1,18 +1,16 @@
-/* XPanel · 页面（续）：Docker / 应用 / 清理 / 空间 / 远程 / 设置 */
+/* XPanel · 页面（续）：清理 / 空间 / 设置 */
 'use strict';
 
-/* 应用商店：见 store.js（多软件源，应用市场 + 已安装） */
+/* 系统清理：见 cleanup2.js */
 
-/* 系统清理：见 cleanup2.js（照牛管家清理页复刻） */
+/* 空间分析：见 space2.js（谁占地方 / 能删的 / 回收站 / 增长） */
 
-/* 空间分析：见 space2.js（照牛管家空间分析页复刻：谁占地方 / 能删的 / 回收站 / 增长） */
-
-/* 软件设置：见 settings2.js（照牛管家「软件设置」四页签复刻） */
+/* 软件设置：见 settings2.js（通用 / 通知 / AI 助手 / 网络 四页签） */
 
 /* ---------------- 关于 ---------------- */
 /* 更新记录：新版本往数组头部加，页面只展示前 6 条，其余折叠 */
 const AB_LOG = [
-  ['0.1.0', '2026-12-11', 'XPanel 第一版：从小肥牛面板剥离飞牛 fnOS 依赖，成为可装在任意 Linux 服务器上的面板。自带管理员登录与首次设置（bcrypt 存密码、会话 12 小时、失败 5 次锁 15 分钟），数据默认放 /var/lib/xpanel；应用商店、快捷桌面、公网直连这三页依赖飞牛，普通 Linux 上保留入口并说明原因与替代做法；检查更新改为 XPANEL_UPDATE_REPO 配置，自建部署默认不联网检查'],
+  ['1.0.0', '2026-12-11', 'XPanel 第一版：单二进制 Linux 服务器面板。系统总览、一键体检、硬件、硬盘、Docker、网络连接与工具、服务进程、威胁防护、清理、空间分析、SSH 终端全部内置；自带管理员登录与首次设置（bcrypt 存密码、会话 12 小时、失败 5 次锁 15 分钟），数据默认放 /var/lib/xpanel；检查更新走 XPANEL_UPDATE_REPO，自建部署默认不联网检查'],
 ];
 const AB = { d: null, all: false, checking: false };
 
@@ -89,7 +87,7 @@ PAGES.about = async (view) => {
 
     <div class="ab-facts">
       ${fact('版本', 'info', 'v' + d.version, '构建 ' + d.build)}
-      ${fact('运行时长', 'clock', d.uptime || '—', '安装于 ' + (d.installed || '—'))}
+      ${fact('运行时长', 'clock', d.uptime || '—', '编译于 ' + (d.compiled || '—'))}
       ${fact('硬件', 'cpu', d.cores + ' 核 · ' + d.mem, d.arch)}
       ${fact('系统', 'server', abOs(d.os) || '—', '内核 ' + (d.kernel || '—'), d.os + ' · 内核 ' + d.kernel)}
     </div>
@@ -97,15 +95,15 @@ PAGES.about = async (view) => {
     <div class="ab-cols">
       <div class="card">
         <div class="card-head"><b>运行环境</b><span class="card-sub">${esc(d.host)}</span></div>
-        ${kvRow('应用 ID', '<span class="mono">' + esc(d.app_id || 'xpanel') + '</span>')}
         ${kvRow('版本', 'v' + esc(d.version))}
         ${kvRow('构建', '<span class="mono">' + esc(d.build) + '</span>')}
-        ${kvRow('安装时间', esc(d.installed || '—'))}
+        ${kvRow('编译时间', esc(d.compiled || '—'))}
         ${kvRow('主机名', esc(d.host))}
         ${kvRow('系统', esc(d.os))}
         ${kvRow('内核', '<span class="mono">' + esc(d.kernel) + '</span>')}
         ${kvRow('架构', esc(d.arch))}
-        ${kvRow('运行时', 'Go ' + '1.22')}
+        ${kvRow('运行时', esc(d.go || '—'))}
+        ${kvRow('登录会话', '仅内存，面板重启后失效')}
         ${kvRow('数据目录', '<span class="mono tiny">' + esc(d.data_dir) + '</span>')}
       </div>
 
@@ -156,6 +154,16 @@ document.addEventListener('click', async (e) => {
   const t = e.target.closest('[data-act]');
   if (!t) return;
   const act = t.dataset.act;
+
+  if (act === 'logout') {
+    // 先撤销服务端会话再跳；顺序反了会话还活着。不做二次确认：误退出的代价只是重输一次密码
+    if (t.disabled) return;
+    t.disabled = true;
+    try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch (err) { /* 会话本来就没了也照走 */ }
+    try { sessionStorage.setItem('xpanel_notice', 'logout'); } catch (err) { /* 隐私模式忽略 */ }
+    location.replace('login.html');
+    return;
+  }
 
   if (act === 'ab-copy') {
     const d = AB.d;
@@ -344,31 +352,6 @@ document.addEventListener('click', async (e) => {
     return;
   }
 
-  if (act === 'diag-tab') { S.diagTab = t.dataset.tab; S.diagResult = null; render(); return; }
-  if (act === 'diag-fill') { const i = $('#diagTarget'); if (i) i.value = t.dataset.v; return; }
-  if (act === 'diag-run') {
-    const target = ($('#diagTarget') || {}).value || '';
-    S.diagTarget = target;
-    const box = $('#diagOut');
-    if (!target.trim()) { toast('先填一个目标地址'); return; }
-    box.innerHTML = '<div class="empty">正在测试…</div>';
-    try {
-      const r = await api('/api/netdiag?kind=' + S.diagTab + '&target=' + encodeURIComponent(target.trim()));
-      S.diagResult = r;
-      drawDiag(r);
-    } catch (err) { box.innerHTML = `<div class="chip danger">${esc(err.message)}</div>`; }
-    return;
-  }
-
-  if (act === 'rm-tab') {
-    /* 公网直连三个页签：改 hash 让刷新后还停在同一页签 */
-    S.certTab = t.dataset.tab;
-    history.replaceState(null, '', '#/cert?tab=' + S.certTab);
-    render();
-    return;
-  }
-  if (act === 'rm-refresh') { await rmLoad(true); render(); return; }
-
   if (act === 'disk-tab') { S.diskTab = t.dataset.tab; render(); return; }
   if (act === 'docker-tab') { S.dockerTab = t.dataset.tab; render(); return; }
 
@@ -446,15 +429,6 @@ function modal(title, body) {
 
 /* ---------------- 启动 ---------------- */
 async function boot() {
-  // 飞牛桌面「在窗口内打开」的图标会把页面装进窗口：?open=<service> 时只渲染那个网页
-  const openSvc = new URLSearchParams(location.search).get('open');
-  if (openSvc) { await qdShowViewer(openSvc); return; }
-  // 能力表先于首屏：导航要按它决定哪些页不出现（非飞牛环境没有应用商店等）
-  try {
-    const pf = await api('/api/platform');
-    CAPS = {};
-    (pf.caps || []).forEach((c) => { CAPS[c.key] = c; });
-  } catch (e) { /* 拿不到就当全可用，至少不挡人 */ }
   try { AUTH = await api('/api/auth/status'); } catch (e) { /* 未登录时上面已跳走 */ }
   try {
     const s = await api('/api/settings');
@@ -462,6 +436,8 @@ async function boot() {
     $('#ver').textContent = 'v' + s.version;
   } catch (e) { /* 首次启动可能还没有设置 */ }
   S.page = pageFromHash();
+  const au = $('#acctUser');
+  if (au && AUTH && AUTH.user) au.textContent = AUTH.user;
   renderNav();
   render();
   pollStart('home-events', 30000, () => {
@@ -470,7 +446,7 @@ async function boot() {
 }
 
 /* 必须等所有 <script> 都执行完再首屏渲染：boot 里有 await，
-   早一步跑就会拿不到后面文件（sec.js / remote.js）注册的 PAGES，
+   早一步跑就会拿不到后面文件（sec.js 等）注册的 PAGES，
    表现为「页面不存在」——而且是随机出现。 */
 if (document.readyState === 'complete') boot();
 else window.addEventListener('load', boot);

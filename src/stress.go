@@ -43,13 +43,13 @@ type StressTest struct {
 }
 
 var (
-	stressMu    sync.Mutex
-	stressCur   *StressTest
-	stressStop  chan struct{}
-	stressPause atomic.Bool
-	stressBusy  atomic.Bool
-	stressStart time.Time
-	stressPauseAt time.Time
+	stressMu          sync.Mutex
+	stressCur         *StressTest
+	stressStop        chan struct{}
+	stressPause       atomic.Bool
+	stressBusy        atomic.Bool
+	stressStart       time.Time
+	stressPauseAt     time.Time
 	stressPausedTotal time.Duration
 )
 

@@ -1,11 +1,11 @@
 package main
 
 import (
-	"runtime"
-	"net/http"
 	"bufio"
+	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -186,14 +186,14 @@ func readNetCounters() map[string]netCounters {
 }
 
 type MemInfo struct {
-	Total     uint64 `json:"total"`
-	Used      uint64 `json:"used"`
-	Free      uint64 `json:"free"`
-	Available uint64 `json:"available"`
-	Buffers   uint64 `json:"buffers"`
-	Cached    uint64 `json:"cached"`
-	SwapTotal uint64 `json:"swap_total"`
-	SwapUsed  uint64 `json:"swap_used"`
+	Total     uint64  `json:"total"`
+	Used      uint64  `json:"used"`
+	Free      uint64  `json:"free"`
+	Available uint64  `json:"available"`
+	Buffers   uint64  `json:"buffers"`
+	Cached    uint64  `json:"cached"`
+	SwapTotal uint64  `json:"swap_total"`
+	SwapUsed  uint64  `json:"swap_used"`
 	Percent   float64 `json:"percent"`
 }
 
@@ -572,7 +572,6 @@ type OverviewResp struct {
 	History  []Sample       `json:"history"`
 	Checks   CheckupSummary `json:"checkup"`
 	PublicIP string         `json:"public_ip"`
-	Remote   []RemoteDoor   `json:"remote_doors"`
 	Conns    []Conn         `json:"conns"`
 	Ports    []Port         `json:"ports"`
 	Uptime   string         `json:"uptime_text"`
@@ -710,9 +709,6 @@ func buildOverview() OverviewResp {
 	tPr := time.Now()
 	procs := ovProcs.get()
 	timingLog("ov.procs", tPr)
-	tRm := time.Now()
-	rm := remoteLightDoors()
-	timingLog("ov.remote", tRm)
 	tCk := time.Now()
 	chk := checkupSummary()
 	timingLog("ov.checkup", tCk)
@@ -744,7 +740,6 @@ func buildOverview() OverviewResp {
 		History:  his,
 		Checks:   chk,
 		PublicIP: pip,
-		Remote:   rm,
 		Ports:    ports,
 		Conns:    firstConns(conns, 6),
 		Uptime:   uptimeText(),

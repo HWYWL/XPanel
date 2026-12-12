@@ -4,9 +4,9 @@ package main
 // 之前前端 966KB 的 JS/CSS 是明文传的，走内网穿透时尤其慢。
 
 import (
-	"crypto/sha1"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha1"
 	"fmt"
 	"io"
 	"io/fs"

@@ -1,6 +1,6 @@
 package main
 
-// 系统清理（照牛管家 CowButler 的清理页复刻）
+// 系统清理
 //
 // 设计原则和参考实现一致：
 //   · 扫描只读，不删任何东西；扫描结果一项一项摆出来，路径、大小、风险都写清楚
@@ -91,7 +91,7 @@ var (
 )
 
 // clVolumes 数据卷：只看真正挂上的 /volN
-// （飞牛会预建一个空的 /vol00 占位，没挂盘时进去是空的，不能摆在扫描范围里）
+// （有些 NAS 系统会预建一个空的卷占位，没挂盘时进去是空的，不能摆在扫描范围里）
 func clVolumes() []string {
 	mounted := map[string]bool{}
 	if b, err := os.ReadFile("/proc/mounts"); err == nil {
@@ -119,6 +119,11 @@ func clVolumes() []string {
 		out = append(out, p)
 	}
 	sort.Strings(out)
+	if len(out) == 0 {
+		// 没有按卷拆分挂载的机器（普通发行版大多如此）：退回卷根，
+		// 各扫描项本身都是浅层 glob，扫 "/" 不会遍历整棵系统树
+		return []string{plat.VolRoot}
+	}
 	return out
 }
 
@@ -494,7 +499,7 @@ func clScanJournal() []ClItem {
 	return []ClItem{ClItem{
 		Path: "journal", Label: "systemd 运行日志（journal）", Category: "journal",
 		Size: sz, Count: 1, Risk: "safe", Arg: "journal",
-		Note: "systemd 的二进制日志，收缩到最近 50 MB，不影响当前日志写入",
+		Note:   "systemd 的二进制日志，收缩到最近 50 MB，不影响当前日志写入",
 		Sample: []string{"journalctl --vacuum-size=50M（当前 " + fmtBytes(uint64(sz)) + "）"},
 	}.withSize()}
 }
@@ -567,7 +572,7 @@ func clScanBuildCache() []ClItem {
 	return []ClItem{ClItem{
 		Path: "buildcache", Label: "Docker 构建缓存", Category: "buildcache",
 		Size: info.Build, Count: 0, Risk: "safe", Arg: "buildcache",
-		Note: "docker build 的层缓存（buildx 共享缓存），删除后下次构建稍慢；docker system df 显示 0B 是它不算共享部分，以这里为准",
+		Note:   "docker build 的层缓存（buildx 共享缓存），删除后下次构建稍慢；docker system df 显示 0B 是它不算共享部分，以这里为准",
 		Sample: []string{"共 " + fmtBytes(uint64(info.Build)) + " 可回收缓存，清理时用 docker builder prune -a"},
 	}.withSize()}
 }
@@ -698,7 +703,7 @@ func clScanRecycle() []ClItem {
 	cfg := clLoadCfg()
 	var out []ClItem
 	for _, root := range clRoots() {
-		// 飞牛的本地回收站：<卷>/<uid>/.@#local/trash；共享目录的 SMB 回收站：#recycle
+		// 部分 NAS 系统的本地回收站：<卷>/<uid>/.@#local/trash；共享目录另有 SMB 回收站：#recycle
 		cands, _ := filepath.Glob(filepath.Join(root, "*", ".@#local"))
 		cands2, _ := filepath.Glob(filepath.Join(root, "*", "#recycle"))
 		cands3, _ := filepath.Glob(filepath.Join(root, "#recycle"))
@@ -734,8 +739,8 @@ func clScanFpk() []ClItem {
 	var out []ClItem
 	patterns := []string{"/tmp/*.fpk"}
 	for _, root := range clRoots() {
-		// 只看安装包下载目录：数据卷根目录下的 .fpk 可能是用户自己的文件，不替他决定
-		patterns = append(patterns, filepath.Join(root, "@appcenter-downloads", "*.fpk"))
+		// 只看安装包下载目录：数据卷根目录下的安装包可能是用户自己的文件，不替他决定
+		patterns = append(patterns, filepath.Join(root, "*.fpk"))
 	}
 	for _, pat := range patterns {
 		ms, _ := filepath.Glob(pat)

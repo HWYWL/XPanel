@@ -85,16 +85,16 @@ func applySettingsPatch(s *Settings, patch map[string]json.RawMessage) {
 // apiSettings2 设置页整包：设置 + 渠道目录 + AI 预设（Key 只给尾号）
 func apiSettings2(w http.ResponseWriter, r *http.Request) {
 	ok(w, map[string]any{
-		"settings":     getSettings(),
-		"version":      version,
-		"build":        buildNum,
-		"data_dir":     dataDir,
-		"channels":     chList(),
+		"settings":      getSettings(),
+		"version":       version,
+		"build":         buildNum,
+		"data_dir":      dataDir,
+		"channels":      chList(),
 		"channel_types": chCatalog(),
-		"cats":         notifyCatDefs,
-		"ai_presets":   aiPresets(),
-		"ai_key":       aiKeyInfo(),
-		"ai_today":     aiTodayUsed(),
+		"cats":          notifyCatDefs,
+		"ai_presets":    aiPresets(),
+		"ai_key":        aiKeyInfo(),
+		"ai_today":      aiTodayUsed(),
 	})
 }
 
@@ -538,7 +538,7 @@ func splitList(s string) []string {
 /* ================= 通知：策略与派发 ================= */
 
 var (
-	nfRateMu   sync.Mutex
+	nfRateMu sync.Mutex
 	rateHits []int64
 	lastDay  string
 )
@@ -1002,9 +1002,9 @@ func apiAiAsk(w http.ResponseWriter, r *http.Request) {
 	if st.Ai.Mask {
 		prompt = aiMaskText(prompt)
 	}
-	sys := "你是飞牛 fnOS NAS 的运维助手，面向普通家庭用户。回答用简体中文，先给结论，再分点说明，最多 6 条，不要复述用户给的数据，不要编造不存在的功能。只做解读和建议，不执行任何操作。"
+	sys := "你是 XPanel 服务器面板的运维助手，面向普通用户。回答用简体中文，先给结论，再分点说明，最多 6 条，不要复述用户给的数据，不要编造不存在的功能。只做解读和建议，不执行任何操作。"
 	if body.Kind == "checkup" {
-		sys = "你是飞牛 fnOS NAS 的运维助手。下面是这台 NAS 的一键体检结果，请挑最该处理的三件事，按优先级说明为什么、怎么处理，用简体中文，每条不超过两行，不要罗列全部项目。"
+		sys = "你是 XPanel 服务器面板的运维助手。下面是这台服务器的一键体检结果，请挑最该处理的三件事，按优先级说明为什么、怎么处理，用简体中文，每条不超过两行，不要罗列全部项目。"
 	}
 	payload := map[string]any{
 		"model": st.Ai.Model,

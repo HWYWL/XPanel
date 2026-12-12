@@ -1,7 +1,7 @@
 package main
 
 // 网络连接：把 ss 看到的连接按「端口 / 来源 / 可疑 / 威胁」四个视角重排
-// 参考应用（牛管家）的网络连接页就是这四页，这里的数据结构也照着它的字段来。
+// 四页签的字段一套，前端照着渲染。
 
 import (
 	"encoding/json"
@@ -104,10 +104,10 @@ type NCGeo struct {
 }
 
 type NCToday struct {
-	Date     string         `json:"date"`
-	UniqIPs  int            `json:"uniq_ips"`
-	MaxConns int            `json:"max_conns"`
-	Kinds    map[string]int `json:"kinds"`
+	Date      string         `json:"date"`
+	UniqIPs   int            `json:"uniq_ips"`
+	MaxConns  int            `json:"max_conns"`
+	Kinds     map[string]int `json:"kinds"`
 	Countries map[string]int `json:"countries"`
 }
 
@@ -123,22 +123,22 @@ type NCOutboundRank struct {
 }
 
 type NCReport struct {
-	Points      []NCPoint         `json:"points"`
-	Conns       []NCConn          `json:"conns"`
-	Listens     []NCListen        `json:"listens"`
-	Outbound    int               `json:"outbound"`
-	Today       NCToday           `json:"today"`
-	OutRank     []NCOutboundRank  `json:"outbound_rank"`
-	Inbound     int               `json:"inbound"`
-	LocalConns  int               `json:"local_conns"`
-	TotalConns  int               `json:"total_conns"`
-	ActiveConns int               `json:"active_conns"`
-	PortGroups  []NCPortGroup     `json:"port_groups"`
-	Countries   []string          `json:"countries"`
-	Suspicious  int               `json:"suspicious"`
-	LocalBase   NCGeo             `json:"local_base"`
-	PubIP       string            `json:"public_ip"`
-	At          string            `json:"at"`
+	Points      []NCPoint        `json:"points"`
+	Conns       []NCConn         `json:"conns"`
+	Listens     []NCListen       `json:"listens"`
+	Outbound    int              `json:"outbound"`
+	Today       NCToday          `json:"today"`
+	OutRank     []NCOutboundRank `json:"outbound_rank"`
+	Inbound     int              `json:"inbound"`
+	LocalConns  int              `json:"local_conns"`
+	TotalConns  int              `json:"total_conns"`
+	ActiveConns int              `json:"active_conns"`
+	PortGroups  []NCPortGroup    `json:"port_groups"`
+	Countries   []string         `json:"countries"`
+	Suspicious  int              `json:"suspicious"`
+	LocalBase   NCGeo            `json:"local_base"`
+	PubIP       string           `json:"public_ip"`
+	At          string           `json:"at"`
 }
 
 type NCHistPoint struct {
@@ -151,13 +151,13 @@ type NCHistPoint struct {
 }
 
 type NCHist struct {
-	Avg     int           `json:"avg"`
-	Hours   int           `json:"hours"`
-	Last    *NCHistPoint  `json:"last"`
-	Max     int           `json:"max"`
-	Now     string        `json:"now"`
-	PeakAt  string        `json:"peak_at"`
-	Points  []NCHistPoint `json:"points"`
+	Avg    int           `json:"avg"`
+	Hours  int           `json:"hours"`
+	Last   *NCHistPoint  `json:"last"`
+	Max    int           `json:"max"`
+	Now    string        `json:"now"`
+	PeakAt string        `json:"peak_at"`
+	Points []NCHistPoint `json:"points"`
 }
 
 type NCThreat struct {
@@ -197,19 +197,19 @@ type netSecStore struct {
 /* ---------------- 缓存与状态 ---------------- */
 
 var (
-	ncMu       sync.Mutex
-	ncCache    *NCReport
-	ncCacheAt  time.Time
-	ncSec      = netSecStore{Threats: map[string]*NCThreat{}, Seen: map[string]string{}}
-	ncSecReady bool
-	ncHistMu   sync.Mutex
-	ncFlowMu   sync.Mutex
-	ncFlowPrev = map[string]ncFlowSample{}
+	ncMu         sync.Mutex
+	ncCache      *NCReport
+	ncCacheAt    time.Time
+	ncSec        = netSecStore{Threats: map[string]*NCThreat{}, Seen: map[string]string{}}
+	ncSecReady   bool
+	ncHistMu     sync.Mutex
+	ncFlowMu     sync.Mutex
+	ncFlowPrev   = map[string]ncFlowSample{}
 	ncFlowPrevAt time.Time
-	ncFlowTop  []NCOutboundRank
-	ncConnRate = map[string][2]float64{}
-	ncProcRate = map[int][2]float64{}
-	ncLastSeen = map[int]time.Time{}
+	ncFlowTop    []NCOutboundRank
+	ncConnRate   = map[string][2]float64{}
+	ncProcRate   = map[int][2]float64{}
+	ncLastSeen   = map[int]time.Time{}
 )
 
 type ncFlowSample struct {

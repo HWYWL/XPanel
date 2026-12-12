@@ -1,10 +1,10 @@
 package main
 
 import (
-	"net/http"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -341,10 +341,10 @@ func apiNotify(w http.ResponseWriter, r *http.Request) {
 		chs = append(chs, map[string]any{"name": c.Name, "on": c.Enabled, "note": note})
 	}
 	ok(w, map[string]any{
-		"events":     list,
-		"unread":     counts["unread"],
-		"counts":     counts,
-		"categories": notifyCategories,
+		"events":          list,
+		"unread":          counts["unread"],
+		"counts":          counts,
+		"categories":      notifyCategories,
 		"seen_categories": len(seen),
 		"policy": map[string]any{
 			"realtime_on":   st.Policy.RealtimeOn,

@@ -1,4 +1,4 @@
-/* 硬盘与存储：硬盘 / 存储空间 / 快照 / 磁盘工具（对齐牛管家四页结构） */
+/* 硬盘与存储：硬盘 / 存储空间 / 快照 / 磁盘工具 */
 'use strict';
 
 const ST_TABS = [
@@ -326,7 +326,7 @@ function stArrays(d) {
           : /RAID0|LINEAR/i.test(r.level || '') ? `<div class="dk-arr-note warn">成员盘都在位；这种阵列没有冗余，任何一块盘坏都会丢整个阵列的数据</div>`
           : `<div class="dk-arr-note">阵列健康，成员盘都在位${r.total > 1 ? '，有冗余保护' : ''}</div>`}
       </div>`;
-    }).join('') : `<div class="empty">没有软 RAID 或 ZFS 池 —— 这台机器的数据盘是单盘，或由飞牛存储池接管</div>`}
+    }).join('') : `<div class="empty">没有软 RAID 或 ZFS 池 —— 这台机器的数据盘是单盘，或由 NAS 存储池接管</div>`}
   </div>`;
 }
 

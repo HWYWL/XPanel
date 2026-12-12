@@ -1,7 +1,7 @@
 package main
 
 // 服务进程：进程表（读写 / 上下行 / 端口 / 已运行）+ 需要关注 + 开机自启
-// 参考应用（牛管家）的服务进程页就是这三块，数据结构照着它来。
+// 三块，数据结构与前端一一对应。
 
 import (
 	"encoding/json"
@@ -350,8 +350,6 @@ var svcImportant = []string{
 	"ssh.service", "sshd.service", "ssh.socket", "networking.service", "systemd-networkd",
 	"systemd-resolved", "systemd-journald", "docker.service", "containerd.service",
 	"smbd.service", "nmbd.service", "nfs-server", "rpcbind", "dbus.service", "cron.service",
-	// 飞牛自己的核心服务：关掉会掉功能（存储、面板、网关），只标这几个，避免整列表都是警告
-	"trim_init", "trim_nginx", "trim_app_center", "trim_open_gateway", "trim_http_cgi", "trim_main",
 }
 
 func svcIsImportant(name string) bool {
@@ -385,9 +383,6 @@ func svcAutoListBuild() []SvcAuto {
 			}
 			name := f[0]
 			kind := "sys"
-			if strings.HasPrefix(name, "trim") || strings.HasPrefix(name, "fn") {
-				kind = "fnos"
-			}
 			it := SvcAuto{
 				Type: "systemd", Name: strings.TrimSuffix(name, ".service"), Kind: kind,
 				Enabled: st == "enabled", Important: svcIsImportant(name),
@@ -480,16 +475,12 @@ func apiServices(w http.ResponseWriter, r *http.Request) {
 	}
 	mem := readMemInfo()
 	auto := svcAutoGet()
-	// 「飞牛服务」这一栏只在飞牛上有意义，普通 Linux 上不给一个永远 0 的页签
+	// 页签：全部 / 系统服务 / 容器
 	tabs := []map[string]any{
 		{"k": "all", "t": "全部", "n": len(auto)},
 		{"k": "sys", "t": "系统服务", "n": 0},
 	}
 	idx := map[string]int{"sys": 1}
-	if plat.FnOS {
-		tabs = append(tabs, map[string]any{"k": "fnos", "t": "飞牛服务", "n": 0})
-		idx["fnos"] = len(tabs) - 1
-	}
 	tabs = append(tabs, map[string]any{"k": "docker", "t": "容器", "n": 0})
 	idx["docker"] = len(tabs) - 1
 	for _, a := range auto {
