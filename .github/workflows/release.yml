@@ -4,11 +4,14 @@ name: release
 #   1. push 到 main 且本次提交改了 src/main.go 里的 version 常量 -> 编译 + 发 Release
 #   2. push 形如 v1.2.3 的 tag -> 编译 + 发 Release（版本号以 tag 为准）
 #   3. 手动 Run workflow -> 可指定版本号 / 强制编译
-# 其余推送（改文档、改前端）只跑判断，不编译，不占额度。
+#   4. 定时巡检（每 6 小时）-> 源码版本有、Release 没有的，自动补发
+# 产物是**不压缩的可执行文件**，直接挂到 Release 上；鸿蒙 HAP 一并附上。
 on:
   push:
     branches: [main]
     tags: ["v*"]
+  schedule:
+    - cron: "17 */6 * * *"
   workflow_dispatch:
     inputs:
       version:
@@ -45,6 +48,7 @@ jobs:
         name: 读 version 常量并比对
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
           INPUT_FORCE: ${{ github.event.inputs.force }}
         run: |
@@ -60,6 +64,15 @@ jobs:
             version="${GITHUB_REF_NAME#v}"
             build=true
             echo "触发方式：tag ${GITHUB_REF_NAME}"
+          elif [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            # 定时巡检：只看「源码版本有没有对应的 Release」，没有就补发。
+            version="$cur"
+            if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${version}" >/dev/null 2>&1; then
+              echo "巡检：v${version} 已有 Release，无需重建"
+            else
+              echo "巡检：v${version} 缺 Release，补发"
+              build=true
+            fi
           elif [ -n "$version" ]; then
             build=true
             echo "触发方式：手动指定版本 ${version}"
@@ -148,32 +161,35 @@ jobs:
           make "dist-${{ matrix.goos }}-${{ matrix.goarch }}" \
             VER="${VER}" BUILD="${BUILD:0:7}"
 
-      - name: 打包（tar.gz / zip）
-        shell: bash
+      - name: 给可执行文件加执行位（Release 里直接下就能跑）
         run: |
           set -euo pipefail
-          name="xpanel-${VER}-${{ matrix.goos }}-${{ matrix.goarch }}"
-          bin="xpanel-${{ matrix.goos }}-${{ matrix.goarch }}"
+          bin="dist/xpanel-${{ matrix.goos }}-${{ matrix.goarch }}"
           [ "${{ matrix.goos }}" = "windows" ] && bin="${bin}.exe"
-
-          stage="$(mktemp -d)"
-          cp "dist/${bin}" "${stage}/"
-          cp README.md LICENSE "${stage}/"
-
-          if [ "${{ matrix.goos }}" = "windows" ]; then
-            (cd "${stage}" && zip -qr "${GITHUB_WORKSPACE}/dist/${name}.zip" .)
-          else
-            tar -czf "dist/${name}.tar.gz" -C "${stage}" .
-          fi
-          ls -lh dist/${name}.*
+          chmod +x "${bin}"
+          file "${bin}" || true
+          ls -lh "${bin}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: pkg-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
+          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/xpanel-${{ matrix.goos }}-${{ matrix.goarch }}*
           if-no-files-found: error
+
+  harmony:
+    name: 附上鸿蒙 HAP
+    needs: detect
+    if: needs.detect.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-harmony
+          # 仓库里的预编译 HAP（DevEco 打不出来在 CI 上，见 harmony/release/README.md）
+          path: harmony/release/xpanel-harmony-unsigned.hap
+          if-no-files-found: warn
 
   release:
     name: 发 Release
@@ -213,21 +229,23 @@ jobs:
               git log --no-merges --pretty='- %s（%h）' "${PREV}..${SHA}" | head -60
               echo
             fi
-            echo "### 产物"
+            echo "### 产物（都是可直接运行的二进制，未压缩）"
             echo
-            echo "| 文件 | 用途 |"
-            echo "|---|---|"
-            echo "| \`xpanel-${VER}-linux-amd64.tar.gz\` | Linux x86_64，装上去就是面板本体 |"
-            echo "| \`xpanel-${VER}-linux-arm64.tar.gz\` | Linux ARM64（树莓派 / NAS / 国产 ARM 服务器） |"
-            echo "| \`xpanel-${VER}-darwin-arm64.tar.gz\` | macOS Apple Silicon，当控制台连远端主机 |"
-            echo "| \`xpanel-${VER}-darwin-amd64.tar.gz\` | macOS Intel，同上 |"
-            echo "| \`xpanel-${VER}-windows-amd64.zip\` | Windows x64，同上 |"
-            echo "| \`xpanel-${VER}-windows-arm64.zip\` | Windows on ARM，同上 |"
-            echo "| \`checksums.txt\` | 以上文件的 SHA-256 |"
+            echo "| 文件 | 平台 | 用法 |"
+            echo "|---|---|---|"
+            echo "| \`xpanel-linux-amd64\` | Linux x86_64 | 下载后 \`chmod +x\` 直接跑，装上去就是面板本体 |"
+            echo "| \`xpanel-linux-arm64\` | Linux ARM64 | 同上（树莓派 / NAS / 国产 ARM 服务器） |"
+            echo "| \`xpanel-darwin-arm64\` | macOS Apple Silicon | \`chmod +x\` 后当控制台，SSH 连远端主机 |"
+            echo "| \`xpanel-darwin-amd64\` | macOS Intel | 同上 |"
+            echo "| \`xpanel-windows-amd64.exe\` | Windows x64 | 双击即用，当控制台 |"
+            echo "| \`xpanel-windows-arm64.exe\` | Windows on ARM | 同上 |"
+            echo "| \`xpanel-harmony-unsigned.hap\` | HarmonyOS | 未签名安装包，签名后装机 |"
+            echo "| \`checksums.txt\` | — | 以上文件的 SHA-256 |"
             echo
-            echo "鸿蒙客户端不在此次构建内（需要 DevEco Studio 与签名），见仓库 \`harmony/\`。"
+            echo "永远取最新版：\`https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/xpanel-linux-amd64\`"
             echo
-            echo "Linux 安装：\`tar -xzf xpanel-${VER}-linux-amd64.tar.gz && sudo ./scripts/install.sh\`"
+            echo "鸿蒙 HAP 由本机 DevEco Studio 构建后提交进仓库（CI 里没有鸿蒙 SDK 与签名证书），"
+            echo "安装前需在 IDE 里自动签名，见 \`harmony/release/README.md\`。"
           } > notes.md
 
       - name: 建 tag 并发 Release

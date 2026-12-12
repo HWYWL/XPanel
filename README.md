@@ -30,17 +30,17 @@ sudo ./scripts/install.sh        # 装二进制 + systemd unit 并启动
 
 实现分层与边界见 [docs/design/flow-source.md](docs/design/flow-source.md)。
 
-## 跑在哪：六个产物 + 一个鸿蒙壳
+## 跑在哪：六个可执行文件 + 一个鸿蒙 HAP
 
-`make all` 一次编出 Linux / macOS / Windows 三系统两架构共六个产物，都不带任何运行时依赖。
-每次版本号变化，GitHub Actions 自动重编这六个并发布到 Releases（见下节）。
+`make all` 一次编出 Linux / macOS / Windows 三系统两架构共六个可执行文件，都不带任何运行时依赖。
+版本号一变，GitHub Actions 自动重编这六个、连同鸿蒙 HAP 一起挂到 Releases（见下节）。
 
 | 平台 | 产物 | 本机采集 | 拿它干什么 |
 |---|---|---|---|
 | Linux amd64 / arm64 | `xpanel-linux-*` | 完整 | 装上去就是面板本体 |
 | Windows amd64 / arm64 | `xpanel-windows-*.exe` | 只有主机名、磁盘容量 | 当控制台：SSH 连一台 Linux 主机看那台机器 |
 | macOS arm64 / amd64 | `xpanel-darwin-*` | 同上 | 同上 |
-| HarmonyOS | `harmony/`（ArkTS 工程） | 不适用 | 壳：Web 组件加载局域网里的面板，功能与浏览器一致 |
+| HarmonyOS | `xpanel-harmony-unsigned.hap` | 不适用 | 壳：Web 组件加载局域网里的面板，功能与浏览器一致 |
 
 Windows / macOS 的读数照着 Linux 的 `/proc`、`/sys` 写，硬画本机只会得到一排 0，
 所以这两个平台上「本机」会显示一句说明并引导去连 SSH 主机；首页、体检、磁盘、Docker
@@ -50,6 +50,7 @@ Windows / macOS 的读数照着 Linux 的 `/proc`、`/sys` 写，硬画本机只
 鸿蒙不能跑 Go 的 ELF 二进制（应用沙箱只执行方舟字节码），所以 `harmony/` 是一个
 ArkTS 壳：记住多台面板地址、加地址前探活 `/api/host`、全屏无地址栏、返回键接管。
 用 DevEco Studio 打开 `harmony/`，在 Project Structure 里开自动签名即可安装；
+仓库里带了一份预编译的未签名 HAP（`harmony/release/`），每次发版会一起挂到 Release。
 命令行构建未签名产物：
 
 ```bash
@@ -59,13 +60,14 @@ DEVECO_SDK_HOME="<DevEco>/sdk" "<DevEco>/tools/node/node.exe" \
 
 ## 自动发版
 
-`.github/workflows/release.yml` 负责：**版本号一改，六个平台的包自动编好并发到 Releases。**
+`.github/workflows/release.yml` 负责：**版本号一改，六个平台的可执行文件自动编好，连同鸿蒙 HAP 一起挂到 Releases。**
 
 | 触发方式 | 行为 |
 |---|---|
 | 推 `main`，且这次提交改了 `src/main.go` 的 `version` 常量 | 编译六架构 → 建 tag `v<版本>` → 发 Release（tag 已存在则跳过，不重复发） |
 | 推 `v1.2.3` 形式的 tag | 用 tag 里的版本号编译并发版（源码常量对不上也以 tag 为准） |
 | Actions 页面手动 Run workflow | 可填版本号，或勾「强制编译」在不改源码的情况下重出一版 |
+| **定时巡检**（每 6 小时） | 源码里的版本有、Release 没有的，自动补发一次；已有则什么都不做 |
 
 发版流程：
 
@@ -73,18 +75,23 @@ DEVECO_SDK_HOME="<DevEco>/sdk" "<DevEco>/tools/node/node.exe" \
 # 1. 改 src/main.go 里 version = "1.0.0" 为下一个版本
 # 2. 提交并推 main
 git commit -am "chore: release 1.1.0" && git push
-# 3. 等 Actions 跑完，Release 里就有六个包 + checksums.txt
+# 3. 等 Actions 跑完，Release 里就是六个可执行文件 + HAP + checksums.txt
 ```
 
 细节：
 
+- **产物不压缩**：直接挂 `xpanel-linux-amd64`、`xpanel-windows-amd64.exe` 这样的原始二进制，
+  下载即用（Linux/macOS 记得 `chmod +x`）。也因此有了稳定链接：
+  `https://github.com/HWYWL/XPanel/releases/latest/download/xpanel-linux-amd64`。
 - 只改文档、前端、README 的提交不会触发编译——判断逻辑是比对 `version` 常量的字面值，
   不是比对 `main.go` 有没有改动（改注释里出现 `version =` 也不会误触）。
 - 编译矩阵固定为 `linux/darwin/windows × amd64/arm64`，每个目标先过 `gofmt` 与
-  目标平台的 `go vet`，再打包（Linux/macOS 是 `tar.gz`，Windows 是 `zip`，内含 README 与 LICENSE）。
+  目标平台的 `go vet`，再给可执行位、上传原始文件。
 - Release 说明自动带「相对上个 tag 的提交列表」，产物表格与 SHA-256 校验和一并附上。
 - 工作流用的 `GITHUB_TOKEN` 建 tag/发 Release 不会反过来再触发一次工作流，不存在自激循环。
-- 鸿蒙 HAP 不进 CI：需要 DevEco Studio、SDK 与签名证书，本地按上一节命令构建后手动上传。
+- 鸿蒙 HAP 不在 CI 里编译（runner 上没有 DevEco SDK 与签名证书），CI 只负责把仓库里
+  预编译好的 `harmony/release/xpanel-harmony-unsigned.hap` 挂上去；换了壳的代码需要本机重打，
+  见 [harmony/release/README.md](harmony/release/README.md)。
 
 ## 快速开始
 

@@ -61,8 +61,14 @@ Go 的 linux/arm64 ELF 在设备上跑不起来。壳用 `Web` 组件加载面�
 （`linux`/`darwin`/`windows` × `amd64`/`arm64`）全走它，产物名统一
 `xpanel-<goos>-<goarch>[.exe]`，macOS 用 Go 的 `darwin` 而不是 `macos`，避免两套叫法。
 
-CI（`.github/workflows/release.yml`）不重复实现构建，只做三件事：判断版本号是否变化、
-按矩阵调 `make dist-*`、按目标平台各跑一次 `go vet` 后打包发 Release。所以新增平台
-只需在 Makefile 加一个目标、在 CI 矩阵加一行，两边不会漂移。
+CI（`.github/workflows/release.yml`）不重复实现构建，只做四件事：判断版本号是否变化、
+按矩阵调 `make dist-*`、按目标平台各跑一次 `go vet` 后上传原始二进制（不压缩）、
+把预编译的鸿蒙 HAP 一并挂上。所以新增平台只需在 Makefile 加一个目标、在 CI 矩阵加一行，
+两边不会漂移。
 
-鸿蒙 HAP 依赖 DevEco SDK 与签名证书，不在 CI 里，本地构建后手动挂到 Release 即可。
+定时巡检（每 6 小时）走同一套判断：源码版本有、Release 没有就补发，防止推送事件丢了导致
+某个版本永远没出包。
+
+鸿蒙 HAP 依赖 DevEco SDK 与签名证书，CI 里编不了，改为把本机构建好的
+`harmony/release/xpanel-harmony-unsigned.hap` 提交进仓库、由 CI 挂到 Release；
+换壳代码时才需要重打，刷新步骤见 `harmony/release/README.md`。
