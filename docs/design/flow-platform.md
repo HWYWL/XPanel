@@ -66,6 +66,13 @@ CI（`.github/workflows/release.yml`）不重复实现构建，只做四件事�
 把预编译的鸿蒙 HAP 一并挂上。所以新增平台只需在 Makefile 加一个目标、在 CI 矩阵加一行，
 两边不会漂移。
 
+Linux 那两条矩阵还会调 `scripts/package-linux.sh` 出两个主流发行版格式：
+`deb`（Debian / Ubuntu）与 `rpm`（RHEL / Fedora / openSUSE）。打包脚本不编译，只把
+`dist/xpanel-linux-<arch>` 塞进包结构里，架构名按发行版规则映射（amd64→amd64/x86_64，
+arm64→arm64/aarch64）。包里的 unit 指向 `/usr/bin/xpanel`，与 `scripts/install.sh` 手工部署到
+`/usr/local/bin` 的那套刻意分开，两种装法不会互相覆盖。Go 二进制已 `-s -w`，spec 里关掉了
+brp 的 strip 与 build-id（交叉打包时宿主 strip 认不出 ARM 二进制只会刷警告）。
+
 定时巡检（每 6 小时）走同一套判断：源码版本有、Release 没有就补发，防止推送事件丢了导致
 某个版本永远没出包。
 

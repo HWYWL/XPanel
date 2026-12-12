@@ -10,7 +10,7 @@ FLAGS   := -trimpath -ldflags "$(LDFLAGS)"
 # 发布矩阵：三系统 × 两架构。CI 也是按这个矩阵逐个调的，改这里就够了。
 DIST_TARGETS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64
 
-.PHONY: help build all linux windows macos $(addprefix dist-,$(DIST_TARGETS)) run fmt vet clean
+.PHONY: help build all linux windows macos pkg pkg-deb pkg-rpm $(addprefix dist-,$(DIST_TARGETS)) run fmt vet clean
 
 help:
 	@echo "build   本机架构编译到 ./xpanel"
@@ -19,6 +19,8 @@ help:
 	@echo "windows Windows amd64 + arm64"
 	@echo "macos   macOS arm64 + amd64"
 	@echo "dist-<goos>-<goarch>  只编一个（如 dist-windows-arm64）"
+	@echo "pkg     把两个 Linux 产物打成 deb + rpm（需要 dpkg-deb / rpmbuild）"
+	@echo "pkg-deb / pkg-rpm    只打其中一种"
 	@echo "run     本机跑起来（数据写 ./data，端口 127.0.0.1:8686）"
 	@echo "fmt / vet / clean"
 
@@ -43,6 +45,19 @@ linux: dist-linux-amd64 dist-linux-arm64
 windows: dist-windows-amd64 dist-windows-arm64
 
 macos: dist-darwin-arm64 dist-darwin-amd64
+
+# 两个主流发行版格式：deb（Debian/Ubuntu）与 rpm（RHEL/Fedora/openSUSE）
+pkg: dist-linux-amd64 dist-linux-arm64
+	./scripts/package-linux.sh amd64 "$(VER)" "$(BUILD)"
+	./scripts/package-linux.sh arm64 "$(VER)" "$(BUILD)"
+
+pkg-deb: dist-linux-amd64 dist-linux-arm64
+	./scripts/package-linux.sh amd64 "$(VER)" "$(BUILD)" deb
+	./scripts/package-linux.sh arm64 "$(VER)" "$(BUILD)" deb
+
+pkg-rpm: dist-linux-amd64 dist-linux-arm64
+	./scripts/package-linux.sh amd64 "$(VER)" "$(BUILD)" rpm
+	./scripts/package-linux.sh arm64 "$(VER)" "$(BUILD)" rpm
 
 run:
 	cd src && $(GO) run . -listen 127.0.0.1:8686 -data ../data

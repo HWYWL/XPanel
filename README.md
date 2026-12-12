@@ -38,6 +38,8 @@ sudo ./scripts/install.sh        # 装二进制 + systemd unit 并启动
 | 平台 | 产物 | 本机采集 | 拿它干什么 |
 |---|---|---|---|
 | Linux amd64 / arm64 | `xpanel-linux-*` | 完整 | 装上去就是面板本体 |
+| Debian / Ubuntu | `xpanel_<版本>_amd64.deb` / `_arm64.deb` | 完整 | `dpkg -i` 装完即注册 systemd 服务 |
+| RHEL / Fedora / openSUSE | `xpanel-<版本>-1.x86_64.rpm` / `.aarch64.rpm` | 完整 | `rpm -Uvh` 同上 |
 | Windows amd64 / arm64 | `xpanel-windows-*.exe` | 只有主机名、磁盘容量 | 当控制台：SSH 连一台 Linux 主机看那台机器 |
 | macOS arm64 / amd64 | `xpanel-darwin-*` | 同上 | 同上 |
 | HarmonyOS | `xpanel-harmony-unsigned.hap` | 不适用 | 壳：Web 组件加载局域网里的面板，功能与浏览器一致 |
@@ -86,7 +88,8 @@ git commit -am "chore: release 1.1.0" && git push
 - 只改文档、前端、README 的提交不会触发编译——判断逻辑是比对 `version` 常量的字面值，
   不是比对 `main.go` 有没有改动（改注释里出现 `version =` 也不会误触）。
 - 编译矩阵固定为 `linux/darwin/windows × amd64/arm64`，每个目标先过 `gofmt` 与
-  目标平台的 `go vet`，再给可执行位、上传原始文件。
+  目标平台的 `go vet`，再给可执行位、上传原始文件；Linux 那两条额外用
+  `scripts/package-linux.sh` 打出 `deb` 与 `rpm`（包内自带 systemd unit 与安装脚本）。
 - Release 说明自动带「相对上个 tag 的提交列表」，产物表格与 SHA-256 校验和一并附上。
 - 工作流用的 `GITHUB_TOKEN` 建 tag/发 Release 不会反过来再触发一次工作流，不存在自激循环。
 - 鸿蒙 HAP 不在 CI 里编译（runner 上没有 DevEco SDK 与签名证书），CI 只负责把仓库里
@@ -99,9 +102,21 @@ git commit -am "chore: release 1.1.0" && git push
 make build     # 本机架构，产物 ./xpanel
 make linux     # linux amd64 / arm64
 make all       # 六个产物：linux / macOS / Windows 各 amd64 + arm64，全在 dist/
-make dist-windows-arm64   # 只编一个目标
+make pkg       # 再把两个 Linux 产物打成 deb + rpm（pkg-deb / pkg-rpm 只打一种）
 make run       # 开发模式：127.0.0.1:8686，数据写 ./data
 ```
+
+包管理器安装（最有仪式感的方式，装完就是开机自启的服务）：
+
+```bash
+sudo dpkg -i xpanel_1.0.0_amd64.deb                 # Debian / Ubuntu
+sudo rpm -Uvh xpanel-1.0.0-1.x86_64.rpm             # RHEL / Fedora / openSUSE
+systemctl status xpanel                             # 服务已在 0.0.0.0:8686 起来
+```
+
+deb / rpm 装的是 `/usr/bin/xpanel` 加 `/usr/lib/systemd/system/xpanel.service`，
+数据目录 `/var/lib/xpanel`（0700）；`postinst` 会自动 `daemon-reload` + `enable` + `restart`。
+手工部署走 `scripts/install.sh` 那套，装到 `/usr/local/bin`，两套 unit 互不覆盖。
 
 手工运行：
 

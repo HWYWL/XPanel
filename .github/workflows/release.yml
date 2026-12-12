@@ -170,10 +170,23 @@ jobs:
           file "${bin}" || true
           ls -lh "${bin}"
 
+      - name: 打包 deb / rpm（仅 Linux）
+        if: matrix.goos == 'linux'
+        run: |
+          set -euo pipefail
+          if ! command -v rpmbuild >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq rpm
+          fi
+          bash scripts/package-linux.sh "${{ matrix.goarch }}" "${VER}" "${BUILD:0:7}"
+
       - uses: actions/upload-artifact@v4
         with:
           name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/xpanel-${{ matrix.goos }}-${{ matrix.goarch }}*
+          path: |
+            dist/xpanel-${{ matrix.goos }}-${{ matrix.goarch }}*
+            dist/*.deb
+            dist/*.rpm
           if-no-files-found: error
 
   harmony:
@@ -229,18 +242,25 @@ jobs:
               git log --no-merges --pretty='- %s（%h）' "${PREV}..${SHA}" | head -60
               echo
             fi
-            echo "### 产物（都是可直接运行的二进制，未压缩）"
+            echo "### 产物（原始可执行文件未压缩，Linux 另附 deb / rpm）"
             echo
             echo "| 文件 | 平台 | 用法 |"
             echo "|---|---|---|"
             echo "| \`xpanel-linux-amd64\` | Linux x86_64 | 下载后 \`chmod +x\` 直接跑，装上去就是面板本体 |"
             echo "| \`xpanel-linux-arm64\` | Linux ARM64 | 同上（树莓派 / NAS / 国产 ARM 服务器） |"
+            echo "| \`xpanel_${VER}_amd64.deb\` | Debian / Ubuntu x86_64 | \`sudo dpkg -i\`，装完自动 enable 服务 |"
+            echo "| \`xpanel_${VER}_arm64.deb\` | Debian / Ubuntu ARM64 | 同上 |"
+            echo "| \`xpanel-${VER}-1.x86_64.rpm\` | RHEL / Fedora / openSUSE x86_64 | \`sudo rpm -Uvh\`，装完自动 enable 服务 |"
+            echo "| \`xpanel-${VER}-1.aarch64.rpm\` | RHEL / Fedora / openSUSE ARM64 | 同上 |"
             echo "| \`xpanel-darwin-arm64\` | macOS Apple Silicon | \`chmod +x\` 后当控制台，SSH 连远端主机 |"
             echo "| \`xpanel-darwin-amd64\` | macOS Intel | 同上 |"
             echo "| \`xpanel-windows-amd64.exe\` | Windows x64 | 双击即用，当控制台 |"
             echo "| \`xpanel-windows-arm64.exe\` | Windows on ARM | 同上 |"
             echo "| \`xpanel-harmony-unsigned.hap\` | HarmonyOS | 未签名安装包，签名后装机 |"
             echo "| \`checksums.txt\` | — | 以上文件的 SHA-256 |"
+            echo
+            echo "deb / rpm 里装的是 \`/usr/bin/xpanel\` + \`/usr/lib/systemd/system/xpanel.service\`，"
+            echo "数据目录 \`/var/lib/xpanel\`（0700），装完 \`systemctl status xpanel\` 看状态。"
             echo
             echo "永远取最新版：\`https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/xpanel-linux-amd64\`"
             echo
