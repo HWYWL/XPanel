@@ -1,0 +1,23 @@
+[Unit]
+Description=XPanel - Linux server panel
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 面板要读 SMART、systemd、docker、/proc/kmsg，只能以 root 运行
+User=root
+ExecStart=/usr/local/bin/xpanel -listen 0.0.0.0:8686 -data /var/lib/xpanel
+Restart=always
+RestartSec=3
+# 关掉 Go 运行时自己抢 CPU 的倾向，面板常驻但不该干扰宿主业务
+Nice=5
+Environment=GOMAXPROCS=2
+
+# 只允许读系统信息、不额外开放写权限范围（面板需要 root，这里只做最小收敛）
+ProtectHome=read-only
+PrivateTmp=true
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target

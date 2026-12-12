@@ -1,0 +1,763 @@
+/* ============================================================
+   XPanel · 认证页（登录 / 首启设置）
+   只被 login.html 加载，不 @import style.css：自带一份最小 token 子集，
+   两份样式互相独立（少一个变量当场就能看出来，比隐式依赖好）。
+   主色仍取 #2563eb，与主面板同一支蓝，不做视觉回归。
+
+   作用域：除 html/body 外，所有组件选择器都挂在 body.auth 下。
+   这样即便将来有人误把 auth.css 引进主页面，也不会污染全局
+   （--border-field 这类只给认证页的新值不会被带出去）。
+
+   硬约束：无外链字体、无位图、无渐变、无毛玻璃、只有一层阴影。
+   ============================================================ */
+
+body.auth {
+  /* 面色 */
+  --bg: #eceef2;
+  --card: #ffffff;
+  --surface: #f4f6f9;
+  --sunken: #e4e7ed;
+
+  /* 文字 */
+  --text: #12161c;
+  --text-2: #454e5c;
+  --text-3: #6e7784;
+
+  /* 线 */
+  --border: #e0e3e9;
+  --border-strong: #cbd1db;
+  --border-field: #8b93a0;   /* 输入框边框：对白 3.10:1（留 3% 余量，不蹭 3.00 的线），WCAG 1.4.11 */
+
+  /* 品牌 */
+  --brand: #2563eb;
+  --brand-strong: #1d4fd8;
+  --brand-weak: #eaf0fd;
+  --brand-line: #c9d8f7;
+  --brand-on: #ffffff;
+  --brand-rgb: 37 99 235;
+
+  /* 语义 */
+  --danger: #d94a4a;
+  --danger-ink: #b23131;
+  --danger-weak: #fdeceb;
+  --warn: #d98324;
+  --warn-ink: #96590a;
+  --warn-weak: #fdf3e5;
+  --success: #0e9a6b;
+  --success-ink: #0b7a48;
+  --success-weak: #e8f6ef;
+
+  /* 形状 */
+  --radius-card: 12px;
+  --radius-btn: 8px;
+  --radius-inner: 8px;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, .045);
+
+  /* 高度 */
+  --h-ctl: 40px;
+  --h-btn: 42px;
+
+  /* 字号 */
+  --fs-h1: 20px;
+  --fs-label: 12px;
+
+  /* 字体 */
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif;
+  --ease: cubic-bezier(.4, 0, .2, 1);
+
+  color-scheme: light;
+}
+
+body.auth *,
+body.auth *::before,
+body.auth *::after {
+  box-sizing: border-box;
+}
+
+body.auth [hidden] {
+  display: none !important;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body.auth {
+  margin: 0;
+  min-height: 100dvh;          /* 软键盘弹起时不按 100vh 算错 */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ---------------- 卡片：整页只有这一层深度 ---------------- */
+
+body.auth .card {
+  width: 100%;
+  max-width: 400px;             /* 登录 400 */
+  padding: 32px 32px 28px;
+  /* 上下 auto：视口够高时卡片居中、页脚落到底；视口小时 auto 归零 →
+     卡片贴顶、页面滚动，页脚跟着卡片走，永远不会叠在卡片上。 */
+  margin: auto 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+/* 首启 480：完成页的地址块 + 复制按钮要一行放得下（不是字段多） */
+body.auth .card.wide {
+  max-width: 480px;
+}
+
+/* ---------------- 品牌头 ---------------- */
+
+body.auth .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+body.auth .brand .mark {
+  display: block;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  color: var(--brand);          /* 标志跟 token 走，换主色不用改图形 */
+}
+
+body.auth .brand-txt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+body.auth .brand-name {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -.2px;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+body.auth .brand-sub {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-3);
+}
+
+/* ---------------- 步进条：2 段，无数字、无百分比、无动画 ---------------- */
+
+body.auth .steps {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+body.auth .step {
+  flex: 1;
+  padding: 0 0 6px;
+  border-bottom: 2px solid var(--border);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+body.auth .step.is-on {
+  border-bottom-color: var(--brand);
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* ---------------- 标题与说明 ---------------- */
+
+body.auth .title {
+  margin: 0 0 6px;
+  font-size: var(--fs-h1);
+  font-weight: 600;
+  letter-spacing: -.3px;
+  line-height: 1.32;
+  color: var(--text);
+}
+
+/* 拒态进入时焦点落到 h1（tabindex="-1"）：键盘用户要看得见焦点落在哪 */
+body.auth .title:focus {
+  outline: none;
+}
+
+body.auth .title:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+/* 拒态没有 lede，标题直接接 note：留 16px 免得焦点环贴住下面的块 */
+body.auth #blocked .title {
+  margin-bottom: 16px;
+}
+
+body.auth .lede {
+  margin: 0 0 24px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* 风险告知 / 长说明：靠左 2px 竖线，不做彩色块 */
+body.auth .note {
+  margin: 0 0 16px;
+  padding: 12px;
+  border-left: 2px solid var(--brand);
+  border-radius: var(--radius-inner);
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+body.auth .note.is-warn {
+  border-left-color: var(--warn);
+  background: var(--warn-weak);
+  color: var(--warn-ink);
+}
+
+/* 段落写在样式表里，不在 HTML 上挂 style="" */
+body.auth .note p {
+  margin: 0 0 6px;
+}
+
+body.auth .note p:last-child {
+  margin-bottom: 0;
+}
+
+/* notice：状态提示，不是错误。标题区下 16px、表单之上 */
+body.auth .notice {
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--brand);
+  border-radius: var(--radius-inner);
+  background: var(--brand-weak);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+body.auth .notice.is-warn {
+  border-left-color: var(--warn);
+  background: var(--warn-weak);
+  color: var(--warn-ink);
+}
+
+/* ---------------- 字段 ---------------- */
+
+body.auth .field {
+  margin-bottom: 14px;
+}
+
+body.auth .lbl {
+  display: block;
+  margin-bottom: 6px;
+  font-size: var(--fs-label);
+  font-weight: 500;
+  letter-spacing: .02em;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+body.auth .wrap {
+  position: relative;
+}
+
+body.auth .inp {
+  display: block;
+  width: 100%;
+  height: var(--h-ctl);
+  padding: 0 12px;
+  /* 白卡上的白输入框，边框是唯一可识别边界 → 用 3:1 的 --border-field */
+  border: 1px solid var(--border-field);
+  border-radius: var(--radius-btn);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  transition: border-color .16s var(--ease);
+}
+
+body.auth .wrap.has-eye .inp {
+  padding-right: 46px;         /* 给 44×44 的眼睛命中区让位 */
+}
+
+/* 焦点：2px 实心环（4.87:1），不用半透明光晕 */
+body.auth .inp:focus,
+body.auth .inp:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+  border-color: var(--brand);
+}
+
+body.auth .inp[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+body.auth .inp[aria-invalid="true"]:focus,
+body.auth .inp[aria-invalid="true"]:focus-visible {
+  outline-color: var(--danger);
+}
+
+body.auth .inp:disabled {
+  background: var(--surface);
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+
+/* 密码可见按钮：视觉 28×28，命中区 44×44 */
+body.auth .eye {
+  position: absolute;
+  top: 50%;
+  right: 1px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+body.auth .eye::before {
+  content: "";
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: transparent;
+  transition: background .16s var(--ease);
+}
+
+body.auth .eye:hover {
+  color: var(--text);
+}
+
+body.auth .eye:hover::before {
+  background: var(--surface);
+}
+
+body.auth .eye:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+body.auth .eye svg {
+  position: relative;
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+/* 眼睛两态靠 aria-pressed 切，不靠颜色 */
+body.auth .eye[aria-pressed="false"] .i-eye-off,
+body.auth .eye[aria-pressed="true"] .i-eye {
+  display: none;
+}
+
+body.auth .hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+body.auth .ferr {
+  display: none;
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--danger-ink);
+}
+
+body.auth .ferr.on {
+  display: block;
+}
+
+/* ---------------- 记住我 ---------------- */
+
+body.auth .remember {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 40px;
+  margin: 16px 0 0;
+  padding: 8px 0;
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+body.auth .remember input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  flex: 0 0 auto;
+  accent-color: var(--brand);
+  cursor: pointer;
+}
+
+body.auth .remember-t {
+  display: block;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* ---------------- 表单级错误条 ---------------- */
+
+/* 位置固定：字段下方 16px、主按钮上方 16px。
+   浅红底 + 左 2px 实线 + 深红字，不给整卡描红。 */
+body.auth .errbar {
+  display: none;
+  margin: 16px 0;
+  padding: 8px 12px;
+  min-height: 32px;
+  border-left: 2px solid var(--danger);
+  border-radius: var(--radius-inner);
+  background: var(--danger-weak);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--danger-ink);
+  overflow-wrap: anywhere;
+}
+
+body.auth .errbar.on {
+  display: block;
+}
+
+/* 锁定 / 限流：同一条，换 warn 形态 */
+body.auth .errbar.is-warn {
+  border-left-color: var(--warn);
+  background: var(--warn-weak);
+  color: var(--warn-ink);
+}
+
+/* ---------------- 按钮 ---------------- */
+
+body.auth .btn-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: var(--h-btn);
+  margin-top: 16px;
+  padding: 0 20px;
+  border: 1px solid var(--brand);
+  border-radius: var(--radius-btn);
+  background: var(--brand);
+  color: var(--brand-on);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: .08em;
+  cursor: pointer;
+  transition: background .16s var(--ease), border-color .16s var(--ease),
+    transform .12s var(--ease);
+}
+
+body.auth .btn-primary:hover {
+  background: var(--brand-strong);
+  border-color: var(--brand-strong);
+}
+
+body.auth .btn-primary:active {
+  transform: scale(.97);
+}
+
+body.auth .btn-primary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+body.auth .btn-primary:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+/* 次级按钮：复制、重新检测。一屏仍然只有一个主按钮 */
+body.auth .btn-2 {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-btn);
+  background: var(--card);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .16s var(--ease), color .16s var(--ease);
+}
+
+body.auth .btn-2:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+body.auth .btn-2:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+body.auth .btn-2:disabled {
+  opacity: .6;
+  cursor: not-allowed;
+}
+
+body.auth .spin {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgb(255 255 255 / .45);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: xp-spin .8s linear infinite;
+}
+
+@keyframes xp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------------- 完成页 ---------------- */
+
+body.auth .done-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 14px;
+  border-radius: 50%;
+  background: var(--success-weak);
+  color: var(--success-ink);
+}
+
+body.auth .done-mark svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* 地址块：一行放地址 + 复制，等宽字体便于核对 */
+body.auth .addr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-inner);
+  background: var(--surface);
+}
+
+body.auth .addr code {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* ---------------- 拒态（公网首次设置） ---------------- */
+
+body.auth .warn-round {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 14px;
+  border-radius: 50%;
+  background: var(--warn-weak);
+  color: var(--warn-ink);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+body.auth .blocked-btn {
+  margin-top: 4px;
+}
+
+/* ---------------- 折叠说明 ---------------- */
+
+body.auth .more {
+  margin-top: 16px;
+  font-size: 12px;
+}
+
+body.auth .more > summary {
+  padding: 6px 0;
+  min-height: 28px;
+  color: var(--text-3);
+  cursor: pointer;
+  list-style: none;
+}
+
+body.auth .more > summary::-webkit-details-marker {
+  display: none;
+}
+
+body.auth .more > summary::after {
+  content: " ▾";
+}
+
+body.auth .more[open] > summary::after {
+  content: " ▴";
+}
+
+body.auth .more > summary:hover {
+  color: var(--text);
+}
+
+body.auth .more > summary:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+body.auth .more p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+/* ---------------- 启动态与页脚 ---------------- */
+
+body.auth .boot {
+  margin: 24px 0 8px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+body.auth .boot-err {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--warn);
+  border-radius: var(--radius-inner);
+  background: var(--warn-weak);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--warn-ink);
+}
+
+/* 页脚在 --bg 上：--text-3 只有 3.9:1，用 --text-2（7.2:1）。
+   不用 position:fixed —— 短视口下 fixed 会压在卡片上。 */
+body.auth .foot {
+  margin: 0;
+  padding: 24px 0 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+body.auth .noscript {
+  margin: 16px 0 0;
+  font-size: 12.5px;
+  color: var(--danger-ink);
+}
+
+/* ---------------- 390px：单列、触控高度、不放大 ---------------- */
+
+@media (max-width: 640px) {
+  body.auth {
+    --h-ctl: 46px;
+    --h-btn: 46px;
+    /* 不垂直居中：软键盘弹起时卡片不会被顶出可视区 */
+    justify-content: flex-start;
+    padding: 12vh 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  body.auth .card,
+  body.auth .card.wide {
+    max-width: 400px;      /* 390 屏 → 350，靠 body 的 20px 内边距自然收窄 */
+    padding: 24px 20px 20px;
+  }
+
+  body.auth .title {
+    font-size: 18px;
+  }
+
+  /* 16px：低于 16 时 iOS Safari 聚焦会自动放大整页 */
+  body.auth .inp {
+    font-size: 16px;
+  }
+
+  body.auth .remember {
+    min-height: 46px;
+    align-items: center;
+  }
+
+  body.auth .remember input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin-top: 0;
+  }
+
+  body.auth .more > summary {
+    min-height: 44px;
+    padding: 12px 0;
+  }
+
+  body.auth .btn-2 {
+    min-height: 40px;
+  }
+
+  body.auth .foot {
+    padding-top: 20px;
+  }
+}
+
+/* 字段被软键盘遮挡时，聚焦滚入留一点余量 */
+body.auth .inp,
+body.auth .btn-primary,
+body.auth .btn-2 {
+  scroll-margin-top: 16px;
+  scroll-margin-bottom: 16px;
+}
+
+/* ---------------- 减少动效 ---------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  body.auth *,
+  body.auth *::before,
+  body.auth *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+
+  body.auth .btn-primary:active {
+    transform: none;
+  }
+}

@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>登录 · XPanel</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+<link rel="stylesheet" href="auth.css">
+</head>
+<body class="auth">
+
+<main class="card" id="card">
+  <!-- 品牌头：所有形态相同。标志内联 SVG：跟 --brand token 走，不走 <img> -->
+  <header class="brand">
+    <svg class="mark" viewBox="0 0 24 24" width="26" height="26" fill="none"
+         stroke="currentColor" stroke-width="2.4" stroke-linecap="square"
+         aria-hidden="true" focusable="false">
+      <path d="M4 20.4h16"/>
+      <path d="M6.6 4.2 17.4 16.2"/>
+      <path d="M17.4 4.2 6.6 16.2"/>
+      <rect x="10.6" y="8.8" width="2.8" height="2.8" rx=".6" fill="currentColor" stroke="none"/>
+    </svg>
+    <div class="brand-txt">
+      <span class="brand-name">XPanel</span>
+      <span class="brand-sub">Linux 服务器面板</span>
+    </div>
+  </header>
+
+  <!-- 启动态：status 回来之前不渲染任何表单，避免闪一下错的形态 -->
+  <p class="boot" id="boot">正在检查登录状态…</p>
+  <p class="boot-err" id="bootFail" hidden>
+    登录脚本没有加载。请刷新页面；若一直如此，这台机器上的面板没有放行 <code>/login.js</code>（静态资源白名单少了它），页面本身是好的。
+  </p>
+
+  <!-- ============ 首启：2 步（创建账号 → 完成） ============ -->
+  <!-- 用 aria-label 而不是 aria-labelledby：第 2 步里 su-h 会被隐藏，名字不能跟着消失 -->
+  <section id="setup" hidden aria-label="初始设置">
+    <ol class="steps" aria-label="设置进度">
+      <li class="step is-on" id="step-1" aria-current="step">创建账号</li>
+      <li class="step" id="step-2">完成</li>
+    </ol>
+
+    <!-- 第 1 步：表单 -->
+    <div id="su-form-view">
+      <h1 class="title" id="su-h">创建管理员账号</h1>
+      <p class="lede">这台服务器还没有管理员账号，设置后打开面板都要先登录。</p>
+      <div class="note">面板以 root 权限运行，能改这台机器的任何设置。请用一个只有你知道的密码。</div>
+
+      <form id="setup-form" novalidate>
+        <div class="field">
+          <label class="lbl" for="su-user">管理员账号</label>
+          <div class="wrap">
+            <input class="inp" id="su-user" name="user" type="text" value="admin"
+                   autocomplete="username" autocapitalize="off" autocorrect="off"
+                   spellcheck="false" maxlength="32"
+                   aria-describedby="su-user-hint su-user-err">
+          </div>
+          <p class="hint" id="su-user-hint">登录时用它，不区分大小写。</p>
+          <p class="ferr" id="su-user-err"></p>
+        </div>
+
+        <div class="field">
+          <label class="lbl" for="su-pass">登录密码</label>
+          <div class="wrap has-eye">
+            <input class="inp" id="su-pass" name="password" type="password"
+                   autocomplete="new-password" aria-describedby="su-pass-hint su-pass-err">
+            <button class="eye" type="button" data-eye="su-pass"
+                    aria-pressed="false" aria-label="显示密码">
+              <svg class="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.5 12S6.1 5.5 12 5.5 21.5 12 21.5 12 17.9 18.5 12 18.5 2.5 12 2.5 12Z"/>
+                <circle cx="12" cy="12" r="2.6"/>
+              </svg>
+              <svg class="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 3l18 18"/>
+                <path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5.9 0 9.5 6 9.5 6a17.4 17.4 0 0 1-3.4 4"/>
+                <path d="M6.7 7.6A16.7 16.7 0 0 0 2.5 12S6.1 18.5 12 18.5c1.3 0 2.5-.3 3.5-.7"/>
+                <path d="M9.9 9.9a2.9 2.9 0 0 0 4.2 4.2"/>
+              </svg>
+            </button>
+          </div>
+          <p class="hint" id="su-pass-hint">至少 8 位，建议 12 位以上，混合字母、数字与符号。</p>
+          <p class="ferr" id="su-pass-err"></p>
+        </div>
+
+        <div class="field">
+          <label class="lbl" for="su-pass2">确认密码</label>
+          <div class="wrap has-eye">
+            <input class="inp" id="su-pass2" name="password2" type="password"
+                   autocomplete="new-password" aria-describedby="su-pass2-err">
+            <button class="eye" type="button" data-eye="su-pass2"
+                    aria-pressed="false" aria-label="显示密码">
+              <svg class="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.5 12S6.1 5.5 12 5.5 21.5 12 21.5 12 17.9 18.5 12 18.5 2.5 12 2.5 12Z"/>
+                <circle cx="12" cy="12" r="2.6"/>
+              </svg>
+              <svg class="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                   stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 3l18 18"/>
+                <path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5.9 0 9.5 6 9.5 6a17.4 17.4 0 0 1-3.4 4"/>
+                <path d="M6.7 7.6A16.7 16.7 0 0 0 2.5 12S6.1 18.5 12 18.5c1.3 0 2.5-.3 3.5-.7"/>
+                <path d="M9.9 9.9a2.9 2.9 0 0 0 4.2 4.2"/>
+              </svg>
+            </button>
+          </div>
+          <p class="ferr" id="su-pass2-err"></p>
+        </div>
+
+        <!-- 表单级错误条：字段下方 16 / 主按钮上方 16；只改文本，不重建节点 -->
+        <div class="errbar" id="su-bar" role="alert" aria-live="polite"></div>
+
+        <button class="btn-primary" id="su-submit" type="submit">
+          <span class="spin" id="su-spin" hidden></span>
+          <span id="su-label">创建账号</span>
+        </button>
+      </form>
+
+      <details class="more">
+        <summary>不设密码会怎样</summary>
+        <p>面板会变成谁打开谁就能改这台机器。只有命令行启动时设 XPANEL_NO_AUTH=1 才能关掉鉴权，启动日志里会有一条警告。</p>
+      </details>
+    </div>
+
+    <!-- 第 2 步：完成页。不发请求；刷新会走 authed:true 直接进面板 -->
+    <div id="su-done-view" hidden>
+      <span class="done-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+             stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5 9.5 17.5 19.5 7"/></svg>
+      </span>
+      <h1 class="title" id="su-done-h">账号创建好了</h1>
+      <p class="lede">下次打开这个地址，用刚设的账号登录。</p>
+
+      <div class="addr">
+        <code id="addr-text">http://127.0.0.1:8686/</code>
+        <button class="btn-2" id="addr-copy" type="button">复制</button>
+      </div>
+
+      <p class="hint">会话已经建好，现在可以直接进面板。面板重启或升级后，所有人需要重新登录一次。</p>
+
+      <button class="btn-primary" id="su-enter" type="button">
+        <span id="su-enter-label">进入面板</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- ============ 拒态：未初始化 + setup_allowed=false（公网来源） ============ -->
+  <!-- 整屏说明，不渲染任何输入框：别等用户填完两个密码才告诉他不行。
+       三段文案：为什么 / 路径一（内网地址）/ 路径二（SSH 隧道）。
+       内网地址样例写成 192.168.x.x —— 浏览器拿不到本机内网 IP，写死真值就是错误信息。 -->
+  <section id="blocked" hidden aria-labelledby="bk-h">
+    <span class="warn-round" aria-hidden="true">!</span>
+    <h1 class="title" id="bk-h" tabindex="-1">这台机器暂时不能初始化</h1>
+    <p class="lede">面板只允许从内网或本机完成第一次设置，防止别人抢先注册管理员。当前这次访问来自公网地址，所以先不让你填密码。</p>
+    <div class="note">
+      <p>路径一 · 用内网地址打开：在这台机器所在的局域网里访问
+        <code>192.168.x.x:8686</code>，把 x 换成它的内网地址。</p>
+    </div>
+    <div class="note">
+      <p>路径二 · SSH 隧道：在自己电脑上执行
+        <code>ssh -L 8686:127.0.0.1:8686 用户名@服务器地址</code>，然后用浏览器打开
+        <code>http://127.0.0.1:8686</code>。请求从本机发出，一定会被接受。</p>
+      <p>本地 8686 已被占用就换成 18686 —— 命令行两边都要改。</p>
+    </div>
+    <button class="btn-2 blocked-btn" id="bk-retry" type="button">重新检测</button>
+  </section>
+
+  <!-- ============ 日常登录 ============ -->
+  <section id="login" hidden aria-labelledby="li-h">
+    <h1 class="title" id="li-h">登录</h1>
+    <p class="lede">用管理员账号进入这台服务器。</p>
+    <!-- notice：状态提示（过期 / 已退出 / 密码已更新），不是错误条 -->
+    <p class="notice" id="notice" role="status" hidden></p>
+
+    <form id="login-form" novalidate>
+      <div class="field">
+        <label class="lbl" for="li-user">账号</label>
+        <div class="wrap">
+          <input class="inp" id="li-user" name="user" type="text"
+                 autocomplete="username" autocapitalize="off" autocorrect="off"
+                 spellcheck="false" maxlength="32"
+                 aria-describedby="li-user-hint li-user-err">
+        </div>
+        <p class="hint" id="li-user-hint">不区分大小写，首尾空格会被忽略。</p>
+        <p class="ferr" id="li-user-err"></p>
+      </div>
+
+      <div class="field">
+        <label class="lbl" for="li-pass">密码</label>
+        <div class="wrap has-eye">
+          <input class="inp" id="li-pass" name="password" type="password"
+                 autocomplete="current-password" aria-describedby="li-pass-err">
+          <button class="eye" type="button" data-eye="li-pass"
+                  aria-pressed="false" aria-label="显示密码">
+            <svg class="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 12S6.1 5.5 12 5.5 21.5 12 21.5 12 17.9 18.5 12 18.5 2.5 12 2.5 12Z"/>
+              <circle cx="12" cy="12" r="2.6"/>
+            </svg>
+            <svg class="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 3l18 18"/>
+              <path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5.9 0 9.5 6 9.5 6a17.4 17.4 0 0 1-3.4 4"/>
+              <path d="M6.7 7.6A16.7 16.7 0 0 0 2.5 12S6.1 18.5 12 18.5c1.3 0 2.5-.3 3.5-.7"/>
+              <path d="M9.9 9.9a2.9 2.9 0 0 0 4.2 4.2"/>
+            </svg>
+          </button>
+        </div>
+        <p class="ferr" id="li-pass-err"></p>
+      </div>
+
+      <label class="remember" for="li-remember">
+        <input type="checkbox" id="li-remember" name="remember">
+        <span>
+          <span class="remember-t">在这台浏览器上记住我</span>
+          <span class="hint">勾上 30 天，不勾 12 小时。共用电脑请别勾。</span>
+        </span>
+      </label>
+
+      <div class="errbar" id="li-bar" role="alert" aria-live="polite"></div>
+
+      <button class="btn-primary" id="li-submit" type="submit">
+        <span class="spin" id="li-spin" hidden></span>
+        <span id="li-label">登录</span>
+      </button>
+    </form>
+
+    <details class="more">
+      <summary>忘了密码？</summary>
+      <p>停掉面板，删掉数据目录里的 auth.json，再启动。回到本页就是首次设置。</p>
+      <p>按 systemd 示例装的：<code>systemctl stop xpanel</code> → <code>rm /var/lib/xpanel/auth.json</code> → <code>systemctl start xpanel</code>。容器或自建启动方式，命令自行对应。</p>
+    </details>
+  </section>
+
+  <!-- ============ 本次部署关闭了鉴权 ============ -->
+  <section id="noauth" hidden aria-labelledby="na-h">
+    <h1 class="title" id="na-h">已关闭登录</h1>
+    <p class="notice is-warn" role="status">本次部署关闭了登录（XPANEL_NO_AUTH=1），能连到这个端口的人都能改这台机器。正在进入面板…</p>
+  </section>
+
+  <noscript>
+    <p class="noscript">这个页面需要 JavaScript 才能登录。请打开浏览器的 JavaScript 后刷新。</p>
+  </noscript>
+</main>
+
+<footer class="foot" id="foot">数据只存本机</footer>
+
+<script>
+/* 兜底：login.js 没执行起来（被白名单漏掉、MIME 不对、版本不匹配）时，
+   不要留一张死页面 —— 至少说清发生了什么。 */
+setTimeout(function () {
+  if (!window.__xpAuthBooted) {
+    var f = document.getElementById('bootFail');
+    if (f) f.hidden = false;
+  }
+}, 1600);
+</script>
+<script src="login.js" defer></script>
+</body>
+</html>
