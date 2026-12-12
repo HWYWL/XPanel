@@ -1,7 +1,10 @@
+//go:build linux
+
 package main
 
 /* 抓包：系统里不一定有 tcpdump，这里直接用 AF_PACKET 原始套接字
-   自己收帧、自己写 pcap，下载下来 Wireshark 能直接打开。 */
+   自己收帧、自己写 pcap，下载下来 Wireshark 能直接打开。
+   只有 Linux 有 AF_PACKET，其他平台的同名 handler 在 netdiag_cap_other.go。 */
 
 import (
 	"bufio"

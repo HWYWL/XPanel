@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "XPanel 的鸿蒙客户端：用 Web 组件加载局域网里的 XPanel，功能与浏览器完全一致"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "XPanel client"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "XPanel"
+    }
+  ]
+}

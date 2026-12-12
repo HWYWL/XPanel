@@ -163,6 +163,8 @@ const NAV = [
   ] },
 ];
 const NAV_FLAT = NAV.flatMap((g) => g.items);
+// 这些页面的数据全部来自 Linux 的 /proc、/sys；在别的系统上当「本机」打开只会是一片 0。
+const NEEDS_SYSTEM = new Set(['checkup', 'security', 'network', 'netdiag', 'services', 'disk', 'hardware', 'docker', 'cleanup', 'space']);
 
 // 页面被嵌在 iframe（例如从别的面板 / 桌面门户里打开）：窗口标题栏已有名字，
 // 页面内不再重复放一份品牌头。独立浏览器打开时仍然保留。
@@ -464,6 +466,11 @@ async function render(forceAnim) {
     return;
   }
   if (switched) view.innerHTML = skeleton(page);
+  // 非 Linux 平台选「本机」：这些页面全靠 /proc、/sys 取数，硬画就是一排 0。
+  if (!SRC.remote && SRC.local_ok === false && NEEDS_SYSTEM.has(page)) {
+    renderNeedHost(view, NAV_FLAT.find((n) => n.id === page)?.name || '');
+    return;
+  }
   try {
     await fn(view);
     if (view.dataset.page === page) animateIn(view);
@@ -563,7 +570,29 @@ PAGES.home = async (view) => {
   });
 };
 
+// 非 Linux 平台选「本机」时的说明页：把定位说清楚，别让人对着满屏 0 猜是不是坏了。
+// area 为空表示首页，非空表示某个具体页面（「硬盘存储 需要一台 Linux 主机」）。
+function renderNeedHost(view, area) {
+  const os = SRC.platform === 'windows' ? 'Windows' : SRC.platform === 'darwin' ? 'macOS' : (SRC.platform || '这个系统');
+  const hosts = (SRC.hosts || []).filter((x) => x.kind !== 'local');
+  const title = area ? `${area} 需要一台 Linux 主机` : `面板跑在 ${os} 上，本机没有可读的系统数据`;
+  view.innerHTML = `<div class="card" style="max-width:760px">
+    <div class="row">${ico('terminal', 16)}<b>${esc(title)}</b></div>
+    <div class="tiny muted" style="margin:10px 0 16px;line-height:1.95">
+      XPanel 的读数是从 Linux 的 <span class="mono">/proc</span>、<span class="mono">/sys</span> 里取的。
+      ${area ? `这一页的数据只能从 Linux 主机上取 —— 用 SSH 连一台，立刻就有内容。` : `在 ${esc(os)} 上它只承担「控制台」的角色。`}
+      用 SSH 连一台 Linux 主机，看到的就是那台机器的 CPU、内存、磁盘、进程、Docker 与网络。<br>
+      目标机上不用安装任何东西，只要有 SSH 账号。
+    </div>
+    <button class="btn btn-primary" data-act="src-pick">${hosts.length ? '选择一台主机' : '添加一台 Linux 主机'}</button>
+    <div class="tiny muted" style="margin-top:12px">本机能读到的只有主机名、磁盘容量这类零散信息，健康分、进程、网络都不可用。</div>
+  </div>`;
+}
+
 function renderHome(view, d) {
+  // Windows / macOS 上选「本机」是没有意义的：采集全照 Linux 的 /proc、/sys 写，
+  // 硬画出来就是满屏 0 和 null（还会把前端带崩）。这里直接换成说明页。
+  if (!SRC.remote && SRC.local_ok === false) { renderNeedHost(view, ''); return; }
   const h = d.host;
   const mem = d.mem;
   const cpu = d.cpu;
@@ -588,11 +617,12 @@ function renderHome(view, d) {
         : '发现 ' + (ck.issues || 0) + ' 项需要处理的问题';
 
   const warnProcs = procs.filter((p) => p.cpu > 60).length;
-  const netState = net.ifaces.some((i) => i.has_v4) ? 'ok' : 'warn';
+  const ifaces = net.ifaces || [];
+  const netState = ifaces.some((i) => i.has_v4) ? 'ok' : 'warn';
   const diskState = levelOf(worst.percent, 82, 92);
 
   const tiles = [
-    { k: 'network', label: '网络', value: net.ifaces.filter((i) => i.has_v4).length + '/' + net.ifaces.length, unit: '在线', note: '下行 ' + fmtRate(net.rx) + ' · 上行 ' + fmtRate(net.tx), st: netState, stText: netState === 'ok' ? '正常' : '异常' },
+    { k: 'network', label: '网络', value: ifaces.filter((i) => i.has_v4).length + '/' + ifaces.length, unit: '在线', note: '下行 ' + fmtRate(net.rx) + ' · 上行 ' + fmtRate(net.tx), st: netState, stText: netState === 'ok' ? '正常' : '异常' },
     { k: 'docker', label: 'Docker', value: (dk.running || 0) + '/' + (dk.total || 0), unit: '运行', note: (dk.total || 0) ? (dk.projects || 0) + ' 个编排项目 · ' + (dk.images || 0) + ' 个镜像' : (dk.state === 'deny' ? '当前账号无 docker.sock 权限' : dk.state === 'down' ? '守护进程未运行' : '没有容器或未安装 Docker'), st: dk.total ? 'ok' : dk.state === 'deny' || dk.state === 'down' ? 'warn' : 'plain', stText: dk.total ? '正常' : dk.state === 'deny' ? '无权限' : dk.state === 'down' ? '未运行' : '—' },
     { k: 'disk', label: '存储', value: worst.percent.toFixed(0), unit: '% 已用', note: worst.mount + ' · ' + fmtBytes(worst.avail) + ' 可用', st: diskState, stText: diskState === 'ok' ? '正常' : diskState === 'warn' ? '留意' : '告急' },
     { k: 'power', label: '温度', value: temp ? temp.toFixed(1) : '—', unit: temp ? '℃' : '', note: '负载 ' + (d.load || [0])[0] + ' · ' + cpu.cores + ' 核', st: temp >= 78 ? 'danger' : temp >= 66 ? 'warn' : 'ok', stText: temp >= 78 ? '过热' : temp >= 66 ? '偏高' : '正常' },
@@ -802,7 +832,7 @@ async function loadHomeEvents() {
 /* ---------------- 数据源（本机 / SSH 远端） ----------------
    默认看面板所在设备；选了远端主机后，后端所有采集都走 SSH，
    那台机器上什么都不用装。这里只负责状态显示与切换。 */
-let SRC = { id: '', remote: false, ok: true, name: '', host: '', user: '', port: 0, err: '', hosts: [] };
+let SRC = { id: '', remote: false, ok: true, name: '', host: '', user: '', port: 0, err: '', hosts: [], platform: '', local_ok: true };
 
 function srcLabel() {
   if (!SRC.remote) return '本机';
@@ -854,6 +884,18 @@ function paintSrc() {
       <span class="src-b-meta mono">${esc(SRC.user + '@' + SRC.host)} · SSH 读取${SRC.ms ? ' · ' + SRC.ms + 'ms' : ''}</span>
       <span class="sp"></span>
       <button class="btn btn-sm" data-act="src-pick">切换数据源</button>`;
+    return;
+  }
+  if (SRC.local_ok === false) {
+    // 非 Linux 上「本机」读不到东西，把话说明白，顺手给出唯一正确的下一步
+    const os = SRC.platform === 'windows' ? 'Windows' : SRC.platform === 'darwin' ? 'macOS' : '这个系统';
+    bn.hidden = false;
+    bn.className = 'src-banner warn';
+    bn.dataset.act = 'src-pick';
+    bn.innerHTML = `<span class="src-b-ico">${ico('alert', 13)}</span>
+      <span class="src-b-txt">面板跑在 <b>${esc(os)}</b> 上 · 本机数据读不全，点这里连一台 Linux 主机</span>
+      <span class="sp"></span>
+      <button class="btn btn-sm" data-act="src-pick">选择主机</button>`;
     return;
   }
   bn.hidden = true;

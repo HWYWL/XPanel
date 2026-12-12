@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unsafe"
 )
@@ -395,15 +394,7 @@ func stSpeedStart(dev, kind string, sizeMb int64, count int) error {
 }
 
 func stOpenDirect(path string) (*os.File, bool) {
-	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_DIRECT, 0)
-	if err != nil {
-		f, err2 := os.Open(path)
-		if err2 != nil {
-			return nil, false
-		}
-		return f, false
-	}
-	return os.NewFile(uintptr(fd), path), true
+	return platOpenDirect(path)
 }
 
 func stAligned(n int) ([]byte, []byte) {

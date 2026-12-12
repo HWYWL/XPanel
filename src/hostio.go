@@ -18,7 +18,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -473,7 +472,7 @@ func hostHasCmd(name string) bool {
 // 面板自己这台机器上按同一个 PID 杀进程，那是完全无关的程序。
 func hostKill(pid int, sig string) error {
 	if !srcIsRemote() {
-		return syscall.Kill(pid, syscall.SIGTERM)
+		return platKill(pid)
 	}
 	ctx, cancel := contextWithTimeout(6 * time.Second)
 	defer cancel()
@@ -508,15 +507,8 @@ func hostFSStats(mounts []string) map[string]hostFSStat {
 	}
 	if !srcIsRemote() {
 		for _, m := range mounts {
-			var st syscall.Statfs_t
-			if err := syscall.Statfs(m, &st); err != nil || st.Blocks == 0 {
-				continue
-			}
-			out[m] = hostFSStat{
-				Total: st.Blocks * uint64(st.Bsize),
-				Avail: st.Bavail * uint64(st.Bsize),
-				Used:  (st.Blocks - st.Bfree) * uint64(st.Bsize),
-				Files: st.Files, FilesFree: st.Ffree,
+			if st, good := platFSStat(m); good {
+				out[m] = st
 			}
 		}
 		return out
@@ -561,15 +553,7 @@ func hostFSStats(mounts []string) map[string]hostFSStat {
 
 func hostStatfs(p string) (hostFSStat, bool) {
 	if !srcIsRemote() {
-		var st syscall.Statfs_t
-		if err := syscall.Statfs(p, &st); err != nil || st.Blocks == 0 {
-			return hostFSStat{}, false
-		}
-		return hostFSStat{
-			Total: st.Blocks * uint64(st.Bsize), Avail: st.Bavail * uint64(st.Bsize),
-			Used:  (st.Blocks - st.Bfree) * uint64(st.Bsize),
-			Files: st.Files, FilesFree: st.Ffree,
-		}, true
+		return platFSStat(p)
 	}
 	m := hostFSStats([]string{p})
 	v, ok := m[p]

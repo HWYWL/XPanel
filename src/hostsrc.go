@@ -281,6 +281,10 @@ func srcStatus() map[string]any {
 		"ok":     srcState.errMsg == "",
 		"err":    srcState.errMsg,
 		"gen":    srcState.gen,
+		// 面板自己跑在什么系统上。非 Linux 时本机采集是残缺的（读数照着 /proc、/sys 写的），
+		// 前端据此把本机降级成「控制台」并引导去连一台 Linux 主机。
+		"platform": runtime.GOOS,
+		"local_ok": runtime.GOOS == "linux",
 	}
 	if st["remote"].(bool) {
 		st["name"] = srcState.host.Name

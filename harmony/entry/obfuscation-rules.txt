@@ -1,0 +1,4 @@
+# 默认不混淆：这个 App 只有一层界面壳，混淆带来的排错成本大于收益。
+# 真要开，把 entry/build-profile.json5 里的 enable 改成 true。
+-enable-property-obfuscation
+-enable-toplevel-obfuscation

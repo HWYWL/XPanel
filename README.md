@@ -1,6 +1,6 @@
 # XPanel
 
-**单二进制的 Linux 服务器面板。** 系统总览、体检、硬件、硬盘、Docker、网络、服务、安全、清理、空间分析、SSH 终端都在一个二进制里，前端用 `go:embed` 打包，不依赖任何运行时、不联网也能用。
+**单二进制的服务器面板。** 系统总览、体检、硬件、硬盘、Docker、网络、服务、安全、清理、空间分析、SSH 终端都在一个二进制里，前端用 `go:embed` 打包，不依赖任何运行时、不联网也能用。Linux / Windows / macOS 都能跑，鸿蒙有 ArkTS 客户端壳。
 
 ```bash
 make linux                       # 交叉编译 amd64 + arm64
@@ -30,11 +30,38 @@ sudo ./scripts/install.sh        # 装二进制 + systemd unit 并启动
 
 实现分层与边界见 [docs/design/flow-source.md](docs/design/flow-source.md)。
 
+## 跑在哪：五个产物 + 一个鸿蒙壳
+
+`make all` 一次编出 Linux / Windows / macOS 三系统五架构，都不带任何运行时依赖。
+
+| 平台 | 产物 | 本机采集 | 拿它干什么 |
+|---|---|---|---|
+| Linux amd64 / arm64 | `xpanel-linux-*` | 完整 | 装上去就是面板本体 |
+| Windows amd64 | `xpanel-windows-amd64.exe` | 只有主机名、磁盘容量 | 当控制台：SSH 连一台 Linux 主机看那台机器 |
+| macOS arm64 / amd64 | `xpanel-macos-*` | 同上 | 同上 |
+| HarmonyOS | `harmony/`（ArkTS 工程） | 不适用 | 壳：Web 组件加载局域网里的面板，功能与浏览器一致 |
+
+Windows / macOS 的读数照着 Linux 的 `/proc`、`/sys` 写，硬画本机只会得到一排 0，
+所以这两个平台上「本机」会显示一句说明并引导去连 SSH 主机；首页、体检、磁盘、Docker
+这些页在连上主机后与 Linux 版没有任何区别。抓包只在 Linux 上可用（AF_PACKET），
+其他平台会提示用 tcpdump / Wireshark。
+
+鸿蒙不能跑 Go 的 ELF 二进制（应用沙箱只执行方舟字节码），所以 `harmony/` 是一个
+ArkTS 壳：记住多台面板地址、加地址前探活 `/api/host`、全屏无地址栏、返回键接管。
+用 DevEco Studio 打开 `harmony/`，在 Project Structure 里开自动签名即可安装；
+命令行构建未签名产物：
+
+```bash
+DEVECO_SDK_HOME="<DevEco>/sdk" "<DevEco>/tools/node/node.exe" \
+  "<DevEco>/tools/hvigor/bin/hvigorw.js" --mode module -p product=default assembleHap --no-daemon
+```
+
 ## 快速开始
 
 ```bash
 make build     # 本机架构，产物 ./xpanel
-make linux     # linux amd64 / arm64，产物 dist/
+make linux     # linux amd64 / arm64
+make all       # 再加 windows、macos，全部产物在 dist/
 make run       # 开发模式：127.0.0.1:8686，数据写 ./data
 ```
 
@@ -65,7 +92,7 @@ sudo ./xpanel -listen 0.0.0.0:8686 -data /var/lib/xpanel
 ```
 src/            Go 源码：main.go 注册路由与启动采样协程，其余按页面分文件
 src/web/        前端（原生 JS，无构建）：app.js 骨架 + 每页一个脚本
-docs/design/    视觉、认证与数据源规范（改界面前先读）
+docs/design/    视觉、认证、数据源与跨平台规范（改界面前先读）
 scripts/        install.sh / uninstall.sh / 前端全局重名检查
 systemd/        xpanel.service 模板
 ```

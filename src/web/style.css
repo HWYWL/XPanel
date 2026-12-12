@@ -220,6 +220,8 @@ button { font-family: inherit; }
   background: var(--brand-weak); border: 1px solid transparent; border-radius: var(--radius-btn);
 }
 .src-banner.bad { background: var(--danger-weak); color: var(--danger); }
+/* 非 Linux 平台选「本机」：不是错误，是「这里读不到东西」，用提醒色 */
+.src-banner.warn { background: var(--warn-weak); color: var(--warn-ink); }
 .src-banner b { font-weight: 600; }
 .src-banner .src-b-ico { display: inline-flex; color: inherit; flex: none; }
 /* 文字块能收缩换行，否则窄屏上它会撑出容器把后半截裁掉 */

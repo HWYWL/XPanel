@@ -1,0 +1,11 @@
+{
+  "name": "xpanel",
+  "version": "1.0.0",
+  "modelVersion": "5.0.2",
+  "description": "XPanel HarmonyOS client",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.21"
+  },
+  "dynamicDependencies": {}
+}

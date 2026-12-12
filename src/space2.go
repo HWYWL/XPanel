@@ -30,7 +30,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -402,10 +401,9 @@ func spScanAsync(mount string) error {
 func spScanVolume(mount string) (*spSummary, error) {
 	start := time.Now()
 	sum := &spSummary{Path: mount, CatFiles: map[string][]spFile{}}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(mount, &st); err == nil {
-		sum.FSTotal = int64(st.Blocks) * int64(st.Bsize)
-		sum.FSUsed = sum.FSTotal - int64(st.Bfree)*int64(st.Bsize)
+	if st, good := platFSStat(mount); good {
+		sum.FSTotal = int64(st.Total)
+		sum.FSUsed = int64(st.Used)
 	}
 
 	root := &spNode{N: filepath.Base(mount)}
@@ -471,8 +469,7 @@ func spScanVolume(mount string) (*spSummary, error) {
 		}
 		// 硬链接只算一次：docker 的 overlay2 层之间有大量硬链接，不去重会把同一份数据算两遍
 		// （不去重时这个卷会算出 13.2GB，比 df 的 9.5GB 还多）
-		if stt, ok := info.Sys().(*syscall.Stat_t); ok && stt.Nlink > 1 {
-			key := uint64(stt.Dev)<<32 ^ stt.Ino
+		if key, nlink, ok := platFileKey(info); ok && nlink > 1 {
 			if seenInode[key] {
 				return nil
 			}
@@ -1067,8 +1064,8 @@ func spMove(src, dst string) error {
 	if err == nil {
 		return nil
 	}
-	var le *os.LinkError
-	if errors.As(err, &le) && errors.Is(le.Err, syscall.EXDEV) {
+	// 跨设备（EXDEV）时 rename 会失败，退化成复制 + 删除
+	if platIsEXDEV(err) {
 		if err := spCopyRec(src, dst); err != nil {
 			_ = hostRemoveAll(dst)
 			return err

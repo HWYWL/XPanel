@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # XPanel 安装：装二进制、unit、数据目录并启动。
-# 用法：sudo ./scripts/install.sh [--listen 0.0.0.0:8686] [--bin dist/xpanel-arm64]
+# 用法：sudo ./scripts/install.sh [--listen 0.0.0.0:8686] [--bin dist/xpanel-linux-arm64]
 set -euo pipefail
 
 BIN=""
@@ -23,8 +23,8 @@ done
 
 if [[ -z "$BIN" ]]; then
   case "$(uname -m)" in
-    x86_64|amd64) BIN="dist/xpanel-amd64" ;;
-    aarch64|arm64) BIN="dist/xpanel-arm64" ;;
+    x86_64|amd64) BIN="dist/xpanel-linux-amd64" ;;
+    aarch64|arm64) BIN="dist/xpanel-linux-arm64" ;;
     *) echo "不认识的架构：$(uname -m)，用 --bin 指定" >&2; exit 1 ;;
   esac
 fi

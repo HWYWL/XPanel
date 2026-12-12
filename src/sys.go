@@ -303,7 +303,16 @@ func hostname() string { return srcHostname() }
 func osPrettyName() string {
 	b, err := hostReadFile("/etc/os-release")
 	if err != nil {
-		return "Linux"
+		// 非 Linux 平台没有 /etc/os-release。面板在这两个系统上只当控制台，
+		// 报个准确的系统名就够了，不要假装自己是 Linux。
+		switch runtime.GOOS {
+		case "windows":
+			return "Windows"
+		case "darwin":
+			return "macOS"
+		default:
+			return runtime.GOOS
+		}
 	}
 	for _, line := range strings.Split(string(b), "\n") {
 		if strings.HasPrefix(line, "PRETTY_NAME=") {

@@ -18,3 +18,12 @@
 
 # Go
 vendor/
+
+# 鸿蒙客户端（源码入库，构建产物与本机路径不入库）
+/harmony/local.properties
+/harmony/.hvigor/
+/harmony/.clang-format
+/harmony/**/build/
+/harmony/**/oh_modules/
+/harmony/**/.preview/
+/harmony/**/oh-package-lock.json5

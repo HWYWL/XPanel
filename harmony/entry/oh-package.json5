@@ -1,0 +1,7 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "modelVersion": "5.0.2",
+  "description": "XPanel entry module",
+  "dependencies": {}
+}
