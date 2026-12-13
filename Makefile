@@ -12,7 +12,7 @@ FLAGS    = -trimpath -ldflags "$(strip $(LDFLAGS) $(GUI))"
 DIST_TARGETS  := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64
 DESKTOP_LINUX := linux-amd64 linux-arm64
 
-.PHONY: help build all linux windows macos desktop-linux pkg pkg-deb pkg-rpm \
+.PHONY: help build all linux windows macos desktop-linux pkg pkg-deb pkg-rpm pkg-win pkg-macos \
         $(addprefix dist-,$(DIST_TARGETS)) $(addprefix dist-desktop-,$(DESKTOP_LINUX)) \
         run run-window fmt vet clean
 
@@ -23,7 +23,7 @@ GUI  ?=
 
 # Windows / macOS 是「桌面客户端」：带 window 标签，走 Wails v3 原生窗口。
 # Windows 用纯 Go 的 WebView2 实现，不需要 CGO；macOS 的 WKWebView 必须 CGO，
-# 所以 macOS 只能在 mac 机器上编（CI 用 macos-14 runner）。
+# 所以 macOS 只能在 mac 机器上编（CI 用 macos-latest runner）。
 dist-windows-amd64 dist-windows-arm64: TAGS := window
 dist-windows-amd64 dist-windows-arm64: CGO  := 0
 dist-windows-amd64 dist-windows-arm64: GUI  := -H windowsgui
@@ -44,6 +44,8 @@ help:
 	@echo "dist-<goos>-<goarch>  只编一个（如 dist-windows-arm64）"
 	@echo "pkg     把两个 Linux 产物打成 deb + rpm（需要 dpkg-deb / rpmbuild）"
 	@echo "pkg-deb / pkg-rpm    只打其中一种"
+	@echo "pkg-win 把两个 Windows 产物打成安装包（需要 makensis）"
+	@echo "pkg-macos 打出 .app.zip + .dmg（只能在 mac 上跑）"
 	@echo "run     本机跑起来（数据写 ./data，端口 127.0.0.1:8686）"
 	@echo "run-window 本机带窗口跑（开发调试窗口用）"
 	@echo "fmt / vet / clean"
@@ -98,6 +100,17 @@ pkg-deb: dist-linux-amd64 dist-linux-arm64
 pkg-rpm: dist-linux-amd64 dist-linux-arm64
 	./scripts/package-linux.sh amd64 "$(VER)" "$(BUILD)" rpm
 	./scripts/package-linux.sh arm64 "$(VER)" "$(BUILD)" rpm
+
+# Windows 安装包（NSIS，per-user，装到 %LOCALAPPDATA%\Programs\XPanel，不需要管理员）
+# 本机要先有 makensis：choco install nsis，或解压 nsis zip 后用 NSIS_DIR 指向它。
+pkg-win: dist-windows-amd64 dist-windows-arm64
+	./scripts/package-windows.sh amd64 "$(VER)" "$(BUILD)"
+	./scripts/package-windows.sh arm64 "$(VER)" "$(BUILD)"
+
+# macOS 的 .app / .dmg 只能在 mac 上打（要 hdiutil）
+pkg-macos: dist-darwin-arm64 dist-darwin-amd64
+	./scripts/package-macos.sh arm64 "$(VER)" "$(BUILD)"
+	./scripts/package-macos.sh amd64 "$(VER)" "$(BUILD)"
 
 run:
 	cd src && $(GO) run . -listen 127.0.0.1:8686 -data ../data

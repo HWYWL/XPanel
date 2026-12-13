@@ -201,6 +201,26 @@ func openUILater(u string) {
 // defaultDataDir 默认放 /var/lib/xpanel：面板以 root 跑时的标准位置。
 // 普通用户直接跑（开发调试）时退回家目录，不要求 sudo 才能启动。
 func defaultDataDir() string {
+	// Windows 没有 /var/lib 这种系统目录：那个绝对路径会被当成「当前盘符下的 var\lib」，
+	// 提权跑的时候还真能建成功，于是数据散落在 C:\var\lib\xpanel，换个权限跑又变成
+	// 另一个目录——装给别人的客户端不能这样。桌面应用按惯例用 %LOCALAPPDATA%\XPanel。
+	if runtime.GOOS == "windows" {
+		if la := os.Getenv("LOCALAPPDATA"); la != "" {
+			cur := filepath.Join(la, "XPanel")
+			if pathIsDir(cur) {
+				return cur
+			}
+			// 老版本可能已经写在 <用户目录>\.xpanel 或 <系统盘>\var\lib\xpanel，
+			// 那里有数据就继续用，别让升级上来的用户以为配置丢了。
+			for _, old := range windowsLegacyDataDirs() {
+				if pathIsDir(old) {
+					return old
+				}
+			}
+			return cur
+		}
+	}
+
 	const sysDir = "/var/lib/xpanel"
 	if err := os.MkdirAll(sysDir, 0o700); err == nil {
 		return sysDir
@@ -208,7 +228,24 @@ func defaultDataDir() string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".xpanel")
 	}
-	return "/tmp/xpanel"
+	return filepath.Join(os.TempDir(), "xpanel")
+}
+
+// windowsLegacyDataDirs 是 Windows 上老版本可能用过的数据目录，只用于兼容读取。
+func windowsLegacyDataDirs() []string {
+	var out []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		out = append(out, filepath.Join(home, ".xpanel"))
+	}
+	if sd := os.Getenv("SystemDrive"); sd != "" {
+		out = append(out, filepath.Join(sd+string(os.PathSeparator), "var", "lib", "xpanel"))
+	}
+	return out
+}
+
+func pathIsDir(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
 }
 
 func env(k, def string) string {
