@@ -37,7 +37,7 @@ func main() {
 		"监听地址：桌面版默认 127.0.0.1:8686，服务器默认 0.0.0.0:8686")
 	sock := flag.String("sock", env("XPANEL_SOCK", ""), "unix socket 路径（可选）")
 	open := flag.Bool("open", true, "启动后自动打开浏览器（有内嵌窗口时不生效）")
-	window := flag.Bool("window", true, "用自己的窗口打开（Windows 内嵌 WebView2，失败自动退回浏览器）")
+	window := flag.Bool("window", true, "用自己的窗口打开（需带 -tags window 构建；起不来自动退回浏览器）")
 	flag.StringVar(&dataDir, "data", env("XPANEL_DATA_DIR", defaultDataDir()), "数据目录")
 	flag.Parse()
 
@@ -141,7 +141,9 @@ func main() {
 	go func() { errs <- (&http.Server{Handler: handler}).Serve(ln) }()
 
 	// 桌面版默认用自己的窗口，不甩一个浏览器标签页给用户。
-	// 窗口一关就等于退出程序——不然服务还在后台跑，用户会以为没关掉。
+	// 窗口机制是 Wails v3（Windows/macOS 默认产物就带 window 标签，Linux 桌面另有
+	// xpanel-desktop-* 变体）。窗口一关就等于退出程序——不然服务还在后台跑，
+	// 用户会以为没关掉。
 	if *window && windowSupported() {
 		if err := runAppWindow(browserURL(*listen), "XPanel"); err == nil {
 			log.Printf("窗口已关闭，退出")

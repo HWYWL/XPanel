@@ -46,24 +46,25 @@ Windows 和 macOS 上「本机」没有可读数据，这是预期行为，不�
   在本机模式下统一换成说明页，不渲染一排 0
 - SSH 终端、软件设置、关于产品、通知中心照常可用
 
-## 桌面窗口（Windows）
+## 桌面窗口（Windows / macOS / Linux 桌面）
 
-Windows 版默认不甩浏览器标签页，而是用**进程内 WebView2** 开一个自己的窗口：
+三个平台共用一份 [Wails v3](https://v3.wails.io/) 窗口代码，靠 `window` 构建标签决定编不编：
 
-- 实现在 `src/appwindow_windows.go`（`//go:build windows`），非 Windows 的
-  `appwindow_other.go` 让 `windowSupported()` 返回 false，走的还是浏览器那条路
-- 依赖 `github.com/jchv/go-webview2`，它是纯 Go（syscall + COM），不需要 CGO；
-  `WebView2Loader.dll` 按 386/amd64/arm64 分别 `go:embed` 进二进制，**产物仍是单文件**
-- 运行时用的是系统里的 WebView2 Runtime（Win11 自带，Win10 1803+ 基本都有），
-  没装时 `NewWithOptions` 返回 nil，我们记一句日志并自动退回浏览器，不会崩
-- `runtime.LockOSThread` 是必须的：窗口创建和消息循环要在同一个 UI 线程
+- 实现在 `src/appwindow.go`（`//go:build window`）：`application.New` 建应用、
+  `Window.NewWithOptions(WebviewWindowOptions{Title, URL, Width, Height})` 开窗，
+  `app.Run()` 一直阻塞到窗口关闭；不带标签时 `appwindow_stub.go` 让
+  `windowSupported()` 返回 false，走的还是浏览器那条路
+- 底下的 webview 用各系统自带的：Windows 是 WebView2（Wails 里是纯 Go 实现，**CGO 关也能编**，
+  Loader.dll 按架构内嵌、产物仍是单文件）、macOS 是 WKWebView（必须 CGO）、
+  Linux 是 WebKitGTK（`-tags "window gtk3"` → webkit2gtk-4.1，覆盖 Ubuntu 22.04 / Debian 12 起；
+  不加这个标签走 GTK4 + webkitgtk-6.0，只有 Ubuntu 24.04+ 有）
+- **Linux 服务器二进制刻意不带这个标签**：`CGO_ENABLED=0` 的纯 Go 静态产物，
+  NAS、容器、没有图形库的机器都能直接跑（deb/rpm 装的就是它）。Linux 桌面客户端单独叫
+  `xpanel-desktop-linux-amd64`，用 `make desktop-linux` 编
 - 窗口一关就 `os.Exit(0)`——否则 HTTP 服务还在后台跑，用户会以为没退出
-- 尺寸/标题在 `WindowOptions` 里改（当前 1360×880、居中、标题 `XPanel`）
-
-macOS（WKWebView）和 Linux（WebKitGTK）没做：两者都要 CGO 加系统库，
-会打破现在「一个 CGO_ENABLED=0 命令交叉编译六个目标」的构建方式，
-而且 Linux 各种发行版的 webkit2gtk 版本还分裂。这两边的体验是开默认浏览器，
-界面完全一致，只是多一层窗口边框。
+- 窗口模式下日志除 stderr 外再写一份 `<数据目录>/xpanel.log`：Windows 产物带 `-H windowsgui`，
+  没有控制台接得住 `log.Printf`
+- 尺寸/标题在 `WebviewWindowOptions` 里改（当前 1360×880、标题 `XPanel`）
 
 ## 鸿蒙客户端
 
@@ -79,18 +80,32 @@ Go 的 linux/arm64 ELF 在设备上跑不起来。壳用 `Web` 组件加载面�
 构建逻辑只有一处：`Makefile` 的 `dist-<goos>-<goarch>` 静态模式规则，六个目标
 （`linux`/`darwin`/`windows` × `amd64`/`arm64`）全走它，产物名统一
 `xpanel-<goos>-<goarch>[.exe]`，macOS 用 Go 的 `darwin` 而不是 `macos`，避免两套叫法。
+每个目标带不带 `window` 标签、开不开 CGO、要不要 `-H windowsgui`，用的是 target-specific
+变量（`TAGS` / `CGO` / `GUI`），一眼能看出哪份产物是窗口版；Linux 桌面另走
+`dist-desktop-%` 一条规则，产物名 `xpanel-desktop-linux-<arch>`。
 
 CI（`.github/workflows/release.yml`）不重复实现构建，只做四件事：判断版本号是否变化、
-按矩阵调 `make dist-*`、按目标平台各跑一次 `go vet` 后上传原始二进制（不压缩）、
-把预编译的鸿蒙 HAP 一并挂上。所以新增平台只需在 Makefile 加一个目标、在 CI 矩阵加一行，
-两边不会漂移。
+按矩阵编译、按目标平台各跑一次 `go vet` 后上传原始二进制（不压缩）、把预编译的鸿蒙 HAP
+一并挂上。Wails 让 macOS 与 Linux 桌面必须 CGO，**所以矩阵不再是一台 ubuntu 交叉编六个**，
+而是每个目标上台对应的 runner：
 
-Linux 那两条矩阵还会调 `scripts/package-linux.sh` 出两个主流发行版格式：
+| 目标 | runner | CGO | 标签 |
+|---|---|---|---|
+| linux amd64 / arm64（服务器） | `ubuntu-24.04` | 0 | — |
+| linux 桌面 amd64 | `ubuntu-24.04`（装 libgtk-3-dev + libwebkit2gtk-4.1-dev） | 1 | `window gtk3` |
+| darwin arm64 / amd64 | `macos-14` | 1 | `window` |
+| windows amd64 / arm64 | `windows-2022` | 0 | `window` + `-H windowsgui` |
+
+Linux 那两条服务器矩阵还会调 `scripts/package-linux.sh` 出两个主流发行版格式：
 `deb`（Debian / Ubuntu）与 `rpm`（RHEL / Fedora / openSUSE）。打包脚本不编译，只把
 `dist/xpanel-linux-<arch>` 塞进包结构里，架构名按发行版规则映射（amd64→amd64/x86_64，
 arm64→arm64/aarch64）。包里的 unit 指向 `/usr/bin/xpanel`，与 `scripts/install.sh` 手工部署到
 `/usr/local/bin` 的那套刻意分开，两种装法不会互相覆盖。Go 二进制已 `-s -w`，spec 里关掉了
 brp 的 strip 与 build-id（交叉打包时宿主 strip 认不出 ARM 二进制只会刷警告）。
+
+macOS 的矩阵还会调 `scripts/package-macos.sh`，把裸二进制装进 `XPanel.app`
+（Info.plist 里 bundle id `com.hwywl.xpanel`、`LSMinimumSystemVersion` 10.15），
+再出 `.app.zip` 与 `.dmg`——裸二进制在 mac 上没有 Dock 图标和菜单栏，套壳才像正常应用。
 
 定时巡检（每 6 小时）走同一套判断：源码版本有、Release 没有就补发，防止推送事件丢了导致
 某个版本永远没出包。

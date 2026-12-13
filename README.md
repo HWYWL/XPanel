@@ -30,18 +30,20 @@ sudo ./scripts/install.sh        # 装二进制 + systemd unit 并启动
 
 实现分层与边界见 [docs/design/flow-source.md](docs/design/flow-source.md)。
 
-## 跑在哪：六个可执行文件 + 一个鸿蒙 HAP
+## 跑在哪：三系统两架构 + Linux 桌面版 + 一个鸿蒙 HAP
 
-`make all` 一次编出 Linux / macOS / Windows 三系统两架构共六个可执行文件，都不带任何运行时依赖。
-版本号一变，GitHub Actions 自动重编这六个、连同鸿蒙 HAP 一起挂到 Releases（见下节）。
+`make all` 一次编出 Linux / macOS / Windows 三系统两架构共六个可执行文件；
+Linux 服务器那份（deb/rpm 装的也是它）是纯 Go 静态二进制，不依赖任何运行时。
+版本号一变，GitHub Actions 自动重编这些产物，连同鸿蒙 HAP 一起挂到 Releases（见下节）。
 
 | 平台 | 产物 | 本机采集 | 拿它干什么 |
 |---|---|---|---|
-| Linux amd64 / arm64 | `xpanel-linux-*` | 完整 | 装上去就是面板本体 |
+| Linux amd64 / arm64 | `xpanel-linux-*` | 完整 | 装上去就是面板本体（纯 Go，无图形库依赖） |
 | Debian / Ubuntu | `xpanel_<版本>_amd64.deb` / `_arm64.deb` | 完整 | `dpkg -i` 装完即注册 systemd 服务 |
 | RHEL / Fedora / openSUSE | `xpanel-<版本>-1.x86_64.rpm` / `.aarch64.rpm` | 完整 | `rpm -Uvh` 同上 |
 | Windows amd64 / arm64 | `xpanel-windows-*.exe` | 只有主机名、磁盘容量 | 客户端：双击弹自己的窗口，SSH 连一台 Linux 主机看那台机器 |
-| macOS arm64 / amd64 | `xpanel-darwin-*` | 同上 | 同上（用默认浏览器开窗口） |
+| macOS arm64 / amd64 | `xpanel-darwin-*`、`xpanel-<版本>-macos-*.app.zip` / `.dmg` | 同上 | 同上；解压或挂载后拖进「应用程序」，双击即开 |
+| Linux 桌面 amd64 | `xpanel-desktop-linux-amd64` | 完整 | 同上，Wails 窗口版（需 GTK3 + WebKit2GTK 4.1） |
 | HarmonyOS | `xpanel-harmony-unsigned.hap` | 不适用 | 壳：Web 组件加载局域网里的面板，功能与浏览器一致 |
 
 Windows / macOS 的读数照着 Linux 的 `/proc`、`/sys` 写，硬画本机只会得到一排 0，
@@ -62,7 +64,7 @@ DEVECO_SDK_HOME="<DevEco>/sdk" "<DevEco>/tools/node/node.exe" \
 
 ## 自动发版
 
-`.github/workflows/release.yml` 负责：**版本号一改，六个平台的可执行文件自动编好，连同鸿蒙 HAP 一起挂到 Releases。**
+`.github/workflows/release.yml` 负责：**版本号一改，各平台的可执行文件自动编好，连同 deb/rpm、macOS .app/.dmg、鸿蒙 HAP 一起挂到 Releases。**
 
 | 触发方式 | 行为 |
 |---|---|
@@ -77,7 +79,7 @@ DEVECO_SDK_HOME="<DevEco>/sdk" "<DevEco>/tools/node/node.exe" \
 # 1. 改 src/main.go 里 version = "1.0.0" 为下一个版本
 # 2. 提交并推 main
 git commit -am "chore: release 1.1.0" && git push
-# 3. 等 Actions 跑完，Release 里就是六个可执行文件 + HAP + checksums.txt
+# 3. 等 Actions 跑完，Release 里就是各平台产物 + HAP + checksums.txt
 ```
 
 细节：
@@ -98,29 +100,33 @@ git commit -am "chore: release 1.1.0" && git push
 
 ## 桌面版就是客户端：双击、填三个框、完事
 
-Windows 和 macOS 的产物是**给自己用的客户端**，不是要部署到服务器的服务：
+Windows / macOS / Linux 桌面的产物是**给自己用的客户端**，不是要部署到服务器的服务：
 
-1. 双击 `xpanel-windows-amd64.exe` —— 直接弹出一个 **XPanel 自己的窗口**：没有地址栏、没有标签栏，
-   任务栏图标就是 XPanel；
+1. 双击 `xpanel-windows-amd64.exe`（或打开 `XPanel.app`）—— 直接弹出一个 **XPanel 自己的窗口**：
+   没有地址栏、没有标签栏，任务栏 / Dock 图标就是 XPanel；
 2. 窗口里是连接表单：服务器地址、用户名、密码 → 回车；
 3. 关窗口就等于退出程序，后台的 HTTP 服务一起停，不会留残进程。
 
 连上之后和浏览器访问服务器面板完全一样：CPU、内存、磁盘、进程、Docker、终端全都有。
 **目标服务器上不需要安装任何东西**，开着 `sshd` 就行。
 
-窗口是怎么来的：Windows 用进程内的 **WebView2**（Win10 1803+ / Win11 自带运行时），
-`WebView2Loader.dll` 已经按架构内嵌进 exe，所以还是单文件、不需要装别的东西。
-macOS 和 Linux 暂时仍用默认浏览器打开——它们的 WKWebView / WebKitGTK 需要 CGO 加系统库，
-会让交叉编译和 CI 变复杂；界面完全一样，只是多一个浏览器窗口。
+窗口是怎么来的：三个平台共用一份 [Wails v3](https://v3.wails.io/) 窗口代码（`src/appwindow.go`，
+`window` 构建标签），底下的 webview 是各系统自带的——Windows 用 **WebView2**（Win10 1803+ / Win11
+自带运行时，`WebView2Loader.dll` 已按架构内嵌进 exe，仍是单文件）、macOS 用 **WKWebView**、
+Linux 用 **WebKitGTK**（`-tags "window gtk3"`，对应 webkit2gtk-4.1）。
 
-| 行为 | 桌面版（Windows / macOS） | 服务器版（Linux） |
+Linux 的服务器二进制**不带**这个标签：它必须是纯 Go、静态链接，才能装到 NAS、容器、
+没有图形库的机器上。所以 Linux 桌面客户端单独叫 `xpanel-desktop-linux-amd64`，
+`make desktop-linux` 编它。
+
+| 行为 | 桌面版（Windows / macOS / Linux 桌面） | 服务器版（Linux） |
 |---|---|---|
-| 启动形态 | Windows 弹自己的窗口；macOS 开浏览器 | 只监听端口，不弹任何东西 |
+| 启动形态 | 弹自己的窗口 | 只监听端口，不弹任何东西 |
 | 默认监听 | `127.0.0.1:8686`（只有本机能访问） | `0.0.0.0:8686` |
 | 登录鉴权 | 不需要（单机单用户，本地可信） | 首次打开强制设管理员密码 |
 
-`-window=false` 可以关掉内嵌窗口改回浏览器；`-open=false` 则连浏览器也不开（纯后台跑）。
-想换窗口尺寸或标题，改 `src/appwindow_windows.go` 里的 `WindowOptions`。
+`-window=false` 可以关掉窗口改回浏览器；`-open=false` 则连浏览器也不开（纯后台跑）。
+想换窗口尺寸或标题，改 `src/appwindow.go` 里的 `WebviewWindowOptions`。
 
 想让局域网里别人也用你这台机器上的面板：
 
@@ -134,12 +140,18 @@ Linux 桌面想用客户端形态（免登录、自动开浏览器）：`XPANEL_
 ## 快速开始
 
 ```bash
-make build     # 本机架构，产物 ./xpanel
-make linux     # linux amd64 / arm64
-make all       # 六个产物：linux / macOS / Windows 各 amd64 + arm64，全在 dist/
+make build     # 本机架构，产物 ./xpanel（不带窗口）
+make linux     # linux amd64 / arm64（服务器形态，纯 Go）
+make all       # linux / macOS / Windows 各 amd64 + arm64，全在 dist/
+make desktop-linux  # Linux 桌面客户端（窗口版，需 CGO + GTK3/WebKit2GTK 4.1）
 make pkg       # 再把两个 Linux 产物打成 deb + rpm（pkg-deb / pkg-rpm 只打一种）
 make run       # 开发模式：127.0.0.1:8686，数据写 ./data
+make run-window  # 开发模式 + 窗口（调试窗口本身时用）
 ```
+
+macOS 的窗口必须 CGO，只能在 mac 上编：`make macos`；`.app` / `.dmg` 用
+`bash scripts/package-macos.sh arm64` 打。CI 就是这么分工的（Linux 桌面在 ubuntu runner、
+macOS 在 macos-14、Windows 在 windows-2022）。
 
 包管理器安装（最有仪式感的方式，装完就是开机自启的服务）：
 

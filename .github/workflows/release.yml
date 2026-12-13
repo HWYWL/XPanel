@@ -31,6 +31,11 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# Windows runner 默认用 pwsh，构建脚本统一成一门 bash（runner 自带 Git Bash）
+defaults:
+  run:
+    shell: bash
+
 jobs:
   detect:
     name: 判断版本是否变化
@@ -44,9 +49,18 @@ jobs:
         with:
           fetch-depth: 0 # 要跟 before 提交做 diff，也要拿到历史 tag
 
+      - name: 代码格式检查
+        run: |
+          set -euo pipefail
+          unformatted=$(gofmt -l src)
+          if [ -n "$unformatted" ]; then
+            echo "以下文件未 gofmt："
+            echo "$unformatted"
+            exit 1
+          fi
+
       - id: d
         name: 读 version 常量并比对
-        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
@@ -113,23 +127,35 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   build:
-    name: 编译 ${{ matrix.goos }}/${{ matrix.goarch }}
+    name: 编译 ${{ matrix.name }}
     needs: detect
     if: needs.detect.outputs.build == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { goos: linux,   goarch: amd64 }
-          - { goos: linux,   goarch: arm64 }
-          - { goos: darwin,  goarch: amd64 }
-          - { goos: darwin,  goarch: arm64 }
-          - { goos: windows, goarch: amd64 }
-          - { goos: windows, goarch: arm64 }
+          # 服务器形态：纯 Go（CGO 关），不依赖 GTK / WebKit，NAS、容器、无图形环境都能跑。
+          # deb / rpm 装的就是这一份；arm64 依旧交叉编（Wails 没进这个构建，不需要 arm 机器）。
+          - { name: linux/amd64（服务器）, runner: ubuntu-24.04,  suffix: linux-amd64,         goos: linux,   goarch: amd64, cgo: 0, tags: "",            gui: "",               gtk: false, pkg: true,  bundle: false }
+          - { name: linux/arm64（服务器）, runner: ubuntu-24.04,  suffix: linux-arm64,         goos: linux,   goarch: arm64, cgo: 0, tags: "",            gui: "",               gtk: false, pkg: true,  bundle: false }
+          # 桌面形态：Wails 窗口。Linux 加 gtk3 标签降到 webkit2gtk-4.1（Ubuntu 22.04 / Debian 12 起），必须 CGO。
+          - { name: linux-desktop/amd64,  runner: ubuntu-24.04,  suffix: desktop-linux-amd64, goos: linux,   goarch: amd64, cgo: 1, tags: window gtk3,   gui: "",               gtk: true,  pkg: false, bundle: false }
+          # macOS 的 WKWebView 必须 CGO，只能在 mac 上编；两个架构都在 macos-14（Apple Silicon）上出。
+          - { name: darwin/arm64,         runner: macos-14,      suffix: darwin-arm64,        goos: darwin,  goarch: arm64, cgo: 1, tags: window,        gui: "",               gtk: false, pkg: false, bundle: true }
+          - { name: darwin/amd64,         runner: macos-14,      suffix: darwin-amd64,        goos: darwin,  goarch: amd64, cgo: 1, tags: window,        gui: "",               gtk: false, pkg: false, bundle: true }
+          # Windows 的 WebView2 是纯 Go 实现，CGO 关也能编，所以两个架构都在 windows runner 上出。
+          - { name: windows/amd64,        runner: windows-2022, suffix: windows-amd64,       goos: windows, goarch: amd64, cgo: 0, tags: window,        gui: -H windowsgui,    gtk: false, pkg: false, bundle: false }
+          - { name: windows/arm64,        runner: windows-2022, suffix: windows-arm64,       goos: windows, goarch: arm64, cgo: 0, tags: window,        gui: -H windowsgui,    gtk: false, pkg: false, bundle: false }
     env:
       VER: ${{ needs.detect.outputs.version }}
-      BUILD: ${{ github.sha }}
+      SHA: ${{ github.sha }}
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+      CGO_ENABLED: ${{ matrix.cgo }}
+      TAGS: ${{ matrix.tags }}
+      GUI: ${{ matrix.gui }}
+      SUFFIX: ${{ matrix.suffix }}
     steps:
       - uses: actions/checkout@v4
 
@@ -138,55 +164,56 @@ jobs:
           go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
 
-      - name: 代码格式检查
+      - name: 装 GTK / WebKit 开发库（Linux 桌面窗口要 pkg-config）
+        if: matrix.gtk
         run: |
-          unformatted=$(gofmt -l src)
-          if [ -n "$unformatted" ]; then
-            echo "以下文件未 gofmt："
-            echo "$unformatted"
-            exit 1
-          fi
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: go vet（按目标平台）
         working-directory: src
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
-        run: go vet ./...
+        run: |
+          set -euo pipefail
+          if [ -n "${TAGS}" ]; then
+            go vet -tags "${TAGS}" ./...
+          else
+            go vet ./...
+          fi
 
       - name: 编译
         run: |
           set -euo pipefail
-          make "dist-${{ matrix.goos }}-${{ matrix.goarch }}" \
-            VER="${VER}" BUILD="${BUILD:0:7}"
+          out="../dist/xpanel-${SUFFIX}"
+          if [ "${GOOS}" = "windows" ]; then out="${out}.exe"; fi
+          ldf="-s -w -X main.version=${VER} -X main.buildNum=${SHA:0:7}"
+          if [ -n "${GUI}" ]; then ldf="${ldf} ${GUI}"; fi
+          args=(-trimpath -ldflags "${ldf}")
+          if [ -n "${TAGS}" ]; then args+=(-tags "${TAGS}"); fi
+          cd src
+          go build "${args[@]}" -o "${out}" .
+          chmod +x "${out}"
+          file "${out}" || true
+          ls -lh "${out}"
 
-      - name: 给可执行文件加执行位（Release 里直接下就能跑）
-        run: |
-          set -euo pipefail
-          bin="dist/xpanel-${{ matrix.goos }}-${{ matrix.goarch }}"
-          [ "${{ matrix.goos }}" = "windows" ] && bin="${bin}.exe"
-          chmod +x "${bin}"
-          file "${bin}" || true
-          ls -lh "${bin}"
-
-      - name: 打包 deb / rpm（仅 Linux）
-        if: matrix.goos == 'linux'
+      - name: 打包 deb / rpm（Linux 服务器形态）
+        if: matrix.pkg
         run: |
           set -euo pipefail
           if ! command -v rpmbuild >/dev/null 2>&1; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq rpm
           fi
-          bash scripts/package-linux.sh "${{ matrix.goarch }}" "${VER}" "${BUILD:0:7}"
+          bash scripts/package-linux.sh "${GOARCH}" "${VER}" "${SHA:0:7}"
+
+      - name: 打成 .app / .dmg（macOS）
+        if: matrix.bundle
+        run: bash scripts/package-macos.sh "${GOARCH}" "${VER}" "${SHA:0:7}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: |
-            dist/xpanel-${{ matrix.goos }}-${{ matrix.goarch }}*
-            dist/*.deb
-            dist/*.rpm
+          name: bin-${{ matrix.suffix }}
+          path: dist/*
           if-no-files-found: error
 
   harmony:
@@ -242,25 +269,37 @@ jobs:
               git log --no-merges --pretty='- %s（%h）' "${PREV}..${SHA}" | head -60
               echo
             fi
-            echo "### 产物（原始可执行文件未压缩，Linux 另附 deb / rpm）"
+            echo "### 产物（可执行文件都不压缩，Linux 另附 deb / rpm，macOS 另附 .app / .dmg）"
             echo
             echo "| 文件 | 平台 | 用法 |"
             echo "|---|---|---|"
-            echo "| \`xpanel-linux-amd64\` | Linux x86_64 | 下载后 \`chmod +x\` 直接跑，装上去就是面板本体 |"
-            echo "| \`xpanel-linux-arm64\` | Linux ARM64 | 同上（树莓派 / NAS / 国产 ARM 服务器） |"
+            echo "| \`xpanel-linux-amd64\` | Linux x86_64（服务器） | \`chmod +x\` 直接跑；纯 Go 静态二进制，不需要 GTK / WebKit |"
+            echo "| \`xpanel-linux-arm64\` | Linux ARM64（服务器） | 同上（树莓派 / NAS / 国产 ARM 服务器） |"
             echo "| \`xpanel_${VER}_amd64.deb\` | Debian / Ubuntu x86_64 | \`sudo dpkg -i\`，装完自动 enable 服务 |"
             echo "| \`xpanel_${VER}_arm64.deb\` | Debian / Ubuntu ARM64 | 同上 |"
             echo "| \`xpanel-${VER}-1.x86_64.rpm\` | RHEL / Fedora / openSUSE x86_64 | \`sudo rpm -Uvh\`，装完自动 enable 服务 |"
             echo "| \`xpanel-${VER}-1.aarch64.rpm\` | RHEL / Fedora / openSUSE ARM64 | 同上 |"
-            echo "| \`xpanel-darwin-arm64\` | macOS Apple Silicon | \`chmod +x\` 后当控制台，SSH 连远端主机 |"
+            echo "| \`xpanel-desktop-linux-amd64\` | Linux 桌面 x86_64 | 客户端：开自己的窗口，填 SSH 就能用（需 GTK3 + WebKit2GTK 4.1） |"
+            echo "| \`xpanel-darwin-arm64\` | macOS Apple Silicon | 裸二进制可跑；日常建议用下面的 .app |"
             echo "| \`xpanel-darwin-amd64\` | macOS Intel | 同上 |"
-            echo "| \`xpanel-windows-amd64.exe\` | Windows x64 | 双击即用，当控制台 |"
+            echo "| \`xpanel-${VER}-macos-arm64.app.zip\` | macOS Apple Silicon | 解压后拖进「应用程序」，双击开窗口 |"
+            echo "| \`xpanel-${VER}-macos-amd64.app.zip\` | macOS Intel | 同上 |"
+            echo "| \`xpanel-${VER}-macos-arm64.dmg\` | macOS Apple Silicon | 挂载后拖进「应用程序」 |"
+            echo "| \`xpanel-${VER}-macos-amd64.dmg\` | macOS Intel | 同上 |"
+            echo "| \`xpanel-windows-amd64.exe\` | Windows x64 | 双击开窗口，填 SSH 就能用 |"
             echo "| \`xpanel-windows-arm64.exe\` | Windows on ARM | 同上 |"
             echo "| \`xpanel-harmony-unsigned.hap\` | HarmonyOS | 未签名安装包，签名后装机 |"
             echo "| \`checksums.txt\` | — | 以上文件的 SHA-256 |"
             echo
-            echo "deb / rpm 里装的是 \`/usr/bin/xpanel\` + \`/usr/lib/systemd/system/xpanel.service\`，"
+            echo "Windows / macOS / Linux 桌面这三份是**客户端**：只服务本机（127.0.0.1:8686）、免登录，"
+            echo "首屏填 SSH 地址与账号就连到目标服务器——服务器上除了 sshd 什么都不用装。"
+            echo
+            echo "deb / rpm 里的 \`xpanel-linux-*\` 是**服务器形态**：监听 0.0.0.0:8686、有鉴权，用浏览器访问。"
+            echo "包内是 \`/usr/bin/xpanel\` + \`/usr/lib/systemd/system/xpanel.service\`，"
             echo "数据目录 \`/var/lib/xpanel\`（0700），装完 \`systemctl status xpanel\` 看状态。"
+            echo
+            echo "macOS 首次打开若提示「未验证的开发者」，右键 →「打开」，"
+            echo "或 \`xattr -dr com.apple.quarantine /Applications/XPanel.app\`。"
             echo
             echo "永远取最新版：\`https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/xpanel-linux-amd64\`"
             echo

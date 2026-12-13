@@ -5,23 +5,47 @@ GO    ?= go
 VER   ?= 1.0.0
 BUILD ?= $(shell date +%Y%m%d-%H%M)
 LDFLAGS := -s -w -X main.version=$(VER) -X main.buildNum=$(BUILD)
-FLAGS   := -trimpath -ldflags "$(LDFLAGS)"
+# 递归赋值：GUI 是按目标平台定的，必须等到具体目标才知道要不要 -H windowsgui
+FLAGS    = -trimpath -ldflags "$(strip $(LDFLAGS) $(GUI))"
 
 # 发布矩阵：三系统 × 两架构。CI 也是按这个矩阵逐个调的，改这里就够了。
-DIST_TARGETS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64
+DIST_TARGETS  := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64
+DESKTOP_LINUX := linux-amd64 linux-arm64
 
-.PHONY: help build all linux windows macos pkg pkg-deb pkg-rpm $(addprefix dist-,$(DIST_TARGETS)) run fmt vet clean
+.PHONY: help build all linux windows macos desktop-linux pkg pkg-deb pkg-rpm \
+        $(addprefix dist-,$(DIST_TARGETS)) $(addprefix dist-desktop-,$(DESKTOP_LINUX)) \
+        run run-window fmt vet clean
+
+# 默认纯 Go（CGO 关）：服务器形态的产物必须能在没有图形库的机器上跑。
+CGO  ?= 0
+TAGS ?=
+GUI  ?=
+
+# Windows / macOS 是「桌面客户端」：带 window 标签，走 Wails v3 原生窗口。
+# Windows 用纯 Go 的 WebView2 实现，不需要 CGO；macOS 的 WKWebView 必须 CGO，
+# 所以 macOS 只能在 mac 机器上编（CI 用 macos-14 runner）。
+dist-windows-amd64 dist-windows-arm64: TAGS := window
+dist-windows-amd64 dist-windows-arm64: CGO  := 0
+dist-windows-amd64 dist-windows-arm64: GUI  := -H windowsgui
+dist-darwin-amd64  dist-darwin-arm64:  TAGS := window
+dist-darwin-amd64  dist-darwin-arm64:  CGO  := 1
+
+# Linux 服务端产物：不带 window 标签，纯 Go 静态二进制，不依赖 GTK / WebKit，
+# 装到 NAS、容器、无图形环境里都能直接跑（deb/rpm 装的就是这一份）。
+dist-linux-amd64 dist-linux-arm64: CGO := 0
 
 help:
-	@echo "build   本机架构编译到 ./xpanel"
+	@echo "build   本机架构编译到 ./xpanel（不带窗口）"
 	@echo "all     linux / darwin / windows 两架构共六个产物，全编到 dist/"
-	@echo "linux   linux amd64 + arm64"
-	@echo "windows Windows amd64 + arm64"
-	@echo "macos   macOS arm64 + amd64"
+	@echo "linux   linux amd64 + arm64（服务器形态，纯 Go）"
+	@echo "desktop-linux Linux 桌面客户端（Wails 窗口，需 CGO + GTK3/WebKit2GTK 4.1）"
+	@echo "windows Windows amd64 + arm64（客户端，Wails 窗口）"
+	@echo "macos   macOS arm64 + amd64（客户端，需在 mac 上编）"
 	@echo "dist-<goos>-<goarch>  只编一个（如 dist-windows-arm64）"
 	@echo "pkg     把两个 Linux 产物打成 deb + rpm（需要 dpkg-deb / rpmbuild）"
 	@echo "pkg-deb / pkg-rpm    只打其中一种"
 	@echo "run     本机跑起来（数据写 ./data，端口 127.0.0.1:8686）"
+	@echo "run-window 本机带窗口跑（开发调试窗口用）"
 	@echo "fmt / vet / clean"
 
 build:
@@ -33,14 +57,30 @@ all: linux windows macos
 # 用静态模式规则（不是隐式规则），这样目标可以同时声明成 .PHONY
 $(addprefix dist-,$(DIST_TARGETS)): dist-%:
 	@mkdir -p dist
-	@cd src && CGO_ENABLED=0 \
+	@cd src && CGO_ENABLED=$(CGO) \
 	  GOOS=$(word 1,$(subst -, ,$*)) GOARCH=$(word 2,$(subst -, ,$*)) \
-	  $(GO) build $(FLAGS) -o ../dist/xpanel-$*$(if $(findstring windows,$*),.exe)
+	  $(GO) build $(FLAGS) $(if $(strip $(TAGS)),-tags '$(TAGS)') \
+	  -o ../dist/xpanel-$*$(if $(findstring windows,$*),.exe)
 	@ls -lh dist/xpanel-$*$(if $(findstring windows,$*),.exe)
 
 linux: dist-linux-amd64 dist-linux-arm64
 
-# Windows 版是「控制台」：本机采集按 /proc、/sys 写的，读不到 Windows 自己的数据，
+# Linux 桌面客户端：同一份代码 + window 标签，依赖 GTK3 与 webkit2gtk-4.1。
+# 单独命名 xpanel-desktop-*，避免跟 deb/rpm 里的服务器二进制混淆。
+# 这里必须用「静态模式规则」（目标逐个列出来），只挂 target-specific 变量不写 recipe
+# 的 dist-desktop-% 会让 make 认为这个目标无事可做。
+$(addprefix dist-desktop-,$(DESKTOP_LINUX)): TAGS := window gtk3
+$(addprefix dist-desktop-,$(DESKTOP_LINUX)): CGO  := 1
+$(addprefix dist-desktop-,$(DESKTOP_LINUX)): dist-desktop-%:
+	@mkdir -p dist
+	@cd src && CGO_ENABLED=$(CGO) \
+	  GOOS=$(word 1,$(subst -, ,$*)) GOARCH=$(word 2,$(subst -, ,$*)) \
+	  $(GO) build $(FLAGS) -tags '$(TAGS)' -o ../dist/xpanel-desktop-$*
+	@ls -lh dist/xpanel-desktop-$*
+
+desktop-linux: $(addprefix dist-desktop-,$(DESKTOP_LINUX))
+
+# Windows 版是「客户端」：本机采集按 /proc、/sys 写的，读不到 Windows 自己的数据，
 # 用法是装在一台 Windows 上，SSH 连到 Linux 主机看那台机器。
 windows: dist-windows-amd64 dist-windows-arm64
 
@@ -62,11 +102,14 @@ pkg-rpm: dist-linux-amd64 dist-linux-arm64
 run:
 	cd src && $(GO) run . -listen 127.0.0.1:8686 -data ../data
 
+run-window:
+	cd src && $(GO) run -tags window . -listen 127.0.0.1:8686 -data ../data
+
 fmt:
 	cd src && gofmt -w *.go
 
 vet:
-	cd src && GOOS=linux $(GO) vet ./...
+	cd src && GOOS=linux CGO_ENABLED=0 $(GO) vet ./...
 
 clean:
 	rm -rf dist xpanel data
