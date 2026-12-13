@@ -12,12 +12,13 @@ set -euo pipefail
 ARCH="${1:?用法: package-macos.sh <arm64|amd64> [版本] [构建号]}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-VER="${2:-$(grep -oP '^\s*version\s*=\s*"\K[^"]+' "$ROOT/src/main.go" | head -1)}"
+# 不用 grep -P：macOS 自带的是 BSD grep，没有 PCRE 支持
+VER="${2:-$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/src/main.go" | head -1)}"
 BUILD="${3:-$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo local)}"
 
 case "$ARCH" in
   arm64|amd64) ;;
-  *) echo "不支持的架构：$ARCH（只做 arm64 / amd64）" >&2; exit 2 ;;
+  *) echo "不支持的架构：${ARCH}（只做 arm64 / amd64）" >&2; exit 2 ;;
 esac
 
 BIN="$ROOT/dist/xpanel-darwin-$ARCH"
@@ -71,6 +72,6 @@ rm -f "$DMG"
 hdiutil create -quiet -volname "XPanel" -srcfolder "$APP" -ov -format UDZO "$DMG"
 
 echo
-echo "==> 产物（$VER / $BUILD / darwin-$ARCH）"
+echo "==> 产物（${VER} / ${BUILD} / darwin-${ARCH}）"
 ls -lh "$ZIP" "$DMG"
 exit 0

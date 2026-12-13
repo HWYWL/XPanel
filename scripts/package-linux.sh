@@ -18,7 +18,7 @@ MODE="${4:-both}"
 case "$ARCH" in
   amd64) DEB_ARCH=amd64; RPM_ARCH=x86_64 ;;
   arm64) DEB_ARCH=arm64; RPM_ARCH=aarch64 ;;
-  *) echo "不支持的架构：$ARCH（只做 amd64 / arm64）" >&2; exit 2 ;;
+  *) echo "不支持的架构：${ARCH}（只做 amd64 / arm64）" >&2; exit 2 ;;
 esac
 
 BIN="$ROOT/dist/xpanel-linux-$ARCH"
@@ -191,7 +191,7 @@ rpm_path=""
 [[ "$MODE" = "rpm" || "$MODE" = "both" ]] && rpm_path=$(build_rpm || true)
 
 echo
-echo "==> 产物（$VER / $BUILD / $DEB_ARCH）"
+echo "==> 产物（${VER} / ${BUILD} / ${DEB_ARCH}）"
 [[ -n "$deb_path" ]] && ls -lh "$deb_path"
 [[ -n "$rpm_path" ]] && ls -lh "$rpm_path"
 exit 0
