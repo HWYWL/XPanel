@@ -96,6 +96,32 @@ git commit -am "chore: release 1.1.0" && git push
   预编译好的 `harmony/release/xpanel-harmony-unsigned.hap` 挂上去；换了壳的代码需要本机重打，
   见 [harmony/release/README.md](harmony/release/README.md)。
 
+## 桌面版就是客户端：双击、填三个框、完事
+
+Windows 和 macOS 的产物是**给自己用的客户端**，不是要部署到服务器的服务：
+
+1. 双击 `xpanel-windows-amd64.exe`（macOS 是 `xpanel-darwin-arm64`）；
+2. 浏览器自动打开 `http://127.0.0.1:8686`（端口被占就加 `-listen 127.0.0.1:8687`）；
+3. 首屏就是一个连接表单：服务器地址、用户名、密码 → 回车。
+
+连上之后和浏览器访问服务器面板完全一样：CPU、内存、磁盘、进程、Docker、终端全都有。
+**目标服务器上不需要安装任何东西**，开着 `sshd` 就行。
+
+| 行为 | 桌面版（Windows / macOS） | 服务器版（Linux） |
+|---|---|---|
+| 默认监听 | `127.0.0.1:8686`（只有本机能访问） | `0.0.0.0:8686` |
+| 登录鉴权 | 不需要（单机单用户，本地可信） | 首次打开强制设管理员密码 |
+| 启动后开浏览器 | 是（`-open=false` 可关） | 有图形会话才开 |
+
+想让局域网里别人也用你这台机器上的面板：
+
+```bash
+./xpanel-windows-amd64.exe -listen 0.0.0.0:8686     # 换成服务器形态，恢复登录鉴权
+```
+
+Linux 桌面想用客户端形态（免登录、自动开浏览器）：`XPANEL_CLIENT=1 ./xpanel-linux-amd64`。
+服务器上不要这么干——`XPANEL_CLIENT=1` 会跳过鉴权。
+
 ## 快速开始
 
 ```bash
@@ -124,15 +150,16 @@ deb / rpm 装的是 `/usr/bin/xpanel` 加 `/usr/lib/systemd/system/xpanel.servic
 sudo ./xpanel -listen 0.0.0.0:8686 -data /var/lib/xpanel
 ```
 
-面板需要 root：读 SMART、systemd、`/proc/kmsg`、`docker` 都要权限。首次打开会强制设置管理员密码（bcrypt，存数据目录，权限 0600）。
+面板以服务器形态跑时需要 root：读 SMART、systemd、`/proc/kmsg`、`docker` 都要权限。首次打开会强制设置管理员密码（bcrypt，存数据目录，权限 0600）。桌面客户端形态只监听回环、不涉及这些，也就不要求登录。
 
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `XPANEL_LISTEN` | `0.0.0.0:8686` | 监听地址 |
+| `XPANEL_LISTEN` | Linux `0.0.0.0:8686`，桌面版 `127.0.0.1:8686` | 监听地址 |
 | `XPANEL_SOCK` | 空 | 额外监听一个 unix socket |
 | `XPANEL_DATA_DIR` | `/var/lib/xpanel` | 数据目录（不可写时退回家目录 `.xpanel`） |
+| `XPANEL_CLIENT` | 空 | `1` 强制客户端形态：免登录（只应在自己电脑上用） |
 | `XPANEL_PREFIX` | 空 | 反向代理保留的子路径前缀，如 `/panel` |
 | `XPANEL_NO_AUTH` | 空 | `1` 关掉登录（仅限前面有可信网关时） |
 | `XPANEL_SETUP_TOKEN` | 空 | 公网首启时用 `X-Setup-Token` 请求头授权设置 |

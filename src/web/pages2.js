@@ -171,6 +171,13 @@ document.addEventListener('click', async (e) => {
     srcPickDialog();
     return;
   }
+  if (act === 'src-connect') {
+    // 主机簿是空的：先回首页（那里有连接表单），再重载一次拿到干净状态
+    $('#modalRoot').innerHTML = '';
+    location.hash = '#/home';
+    location.reload();
+    return;
+  }
   if (act === 'src-go') {
     const id = t.dataset.id;
     if (!id || id === (SRC.remote ? SRC.id : 'local')) { $('#modalRoot').innerHTML = ''; return; }
@@ -474,6 +481,12 @@ async function boot() {
   S.page = pageFromHash();
   const au = $('#acctUser');
   if (au && AUTH && AUTH.user) au.textContent = AUTH.user;
+  // 客户端模式没有账号体系（只监听本机、不需要登录），退出按钮留着只会让人困惑。
+  // 用 style 而不是 hidden：.sidebar-acct 自己带了 display:flex，会盖掉 [hidden] 的 UA 样式。
+  if (AUTH && AUTH.no_auth) {
+    const acct = $('#sidebarAcct');
+    if (acct) acct.style.display = 'none';
+  }
   renderNav();
   render();
   pollStart('home-events', 30000, () => {

@@ -90,7 +90,13 @@ func authInitialized() bool {
 	return authData.Hash != ""
 }
 
-func authNoAuth() bool { return env("XPANEL_NO_AUTH", "") == "1" }
+// clientMode 桌面客户端形态：进程就跑在用户自己的电脑上、只监听回环，
+// 同机的浏览器就是唯一使用者，再要求设一个管理员密码纯属添乱。
+// 由 main 按「非 Linux 且监听 127.0.0.1」或 XPANEL_CLIENT=1 置位；
+// 一旦有人改成 -listen 0.0.0.0，就退回服务器形态，鉴权照旧。
+var clientMode bool
+
+func authNoAuth() bool { return env("XPANEL_NO_AUTH", "") == "1" || clientMode }
 
 /* ---------------- 会话 ---------------- */
 

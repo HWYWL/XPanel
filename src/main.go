@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -25,10 +26,33 @@ var (
 )
 
 func main() {
-	listen := flag.String("listen", env("XPANEL_LISTEN", "0.0.0.0:8686"), "监听地址，默认 0.0.0.0:8686（面板自带登录鉴权）")
+	// 桌面版（Windows / macOS）是「客户端」：只服务本机浏览器，所以默认绑回环、
+	// 启动后自动开浏览器、也不需要登录。Linux 保持服务器形态（0.0.0.0 + 鉴权）。
+	desktop := runtime.GOOS != "linux"
+	defListen := "0.0.0.0:8686"
+	if desktop {
+		defListen = "127.0.0.1:8686"
+	}
+	listen := flag.String("listen", env("XPANEL_LISTEN", defListen),
+		"监听地址：桌面版默认 127.0.0.1:8686，服务器默认 0.0.0.0:8686")
 	sock := flag.String("sock", env("XPANEL_SOCK", ""), "unix socket 路径（可选）")
+	open := flag.Bool("open", true, "启动后自动打开浏览器（无图形会话时自动跳过）")
 	flag.StringVar(&dataDir, "data", env("XPANEL_DATA_DIR", defaultDataDir()), "数据目录")
 	flag.Parse()
+
+	// 只有回环监听才谈得上「客户端形态」。Linux 还要求有图形会话，
+	// 否则服务器上（systemd、无 DISPLAY）绑 127.0.0.1 做反代时会被误判成免登录。
+	hasGraph := os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+	clientMode = env("XPANEL_CLIENT", "") == "1" ||
+		(isLoopbackListen(*listen) && (desktop || hasGraph))
+
+	// 服务器上默认不去开浏览器：systemd 里没有图形会话，试了也只是往日志里塞一句失败。
+	openSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "open" {
+			openSet = true
+		}
+	})
 
 	detectPlatform()
 	initUpdateRepo()
@@ -109,8 +133,54 @@ func main() {
 		log.Fatalf("listen %s: %v", *listen, err)
 	}
 	log.Printf("XPanel %s listening %s", version, *listen)
+	if clientMode {
+		log.Printf("客户端模式：只监听本机、无需登录；要让局域网里别人访问，用 -listen 0.0.0.0:8686")
+	}
+	if *open && (clientMode || desktop || openSet) {
+		go openUILater(browserURL(*listen))
+	}
 	go func() { errs <- (&http.Server{Handler: handler}).Serve(ln) }()
 	log.Fatal(<-errs)
+}
+
+// isLoopbackListen 判断监听地址是不是只有本机能访问
+func isLoopbackListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	switch host {
+	case "localhost":
+		return true
+	case "", "0.0.0.0", "::":
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+// browserURL 把 0.0.0.0 这类「所有地址」换成回环，否则浏览器打不开
+func browserURL(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://" + addr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
+// openUILater 等监听真正就绪再开浏览器，否则会撞上一个「连接被拒绝」的页面
+func openUILater(u string) {
+	time.Sleep(500 * time.Millisecond)
+	if err := openBrowser(u); err != nil {
+		log.Printf("没能自动打开浏览器（%v），手动访问 %s", err, u)
+		return
+	}
+	log.Printf("已在浏览器打开 %s", u)
 }
 
 // defaultDataDir 默认放 /var/lib/xpanel：面板以 root 跑时的标准位置。

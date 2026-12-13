@@ -258,7 +258,7 @@ function moreSheetHTML() {
           <span class="fs-src-go">切换</span>
         </button>
         <div class="fs-acct"><span>${esc(AUTH.user || 'admin')}</span>
-          <button class="fs-out" type="button" data-act="logout">退出登录</button></div>
+          ${AUTH.no_auth ? '' : '<button class="fs-out" type="button" data-act="logout">退出登录</button>'}</div>
       </div>
     </div>
   </div>`;
@@ -570,6 +570,78 @@ PAGES.home = async (view) => {
   });
 };
 
+// 桌面客户端第一次打开的首屏：直接把「连服务器」摆出来。
+// 陌生人拿到安装包 → 双击 → 浏览器打开 → 填三个框 → 就是一台机器的面板。
+// 目标机上什么都不用装，只要开着 sshd。
+function renderConnect(view) {
+  view.innerHTML = `<div class="card" style="max-width:640px;margin:0 auto">
+    <div class="row">${ico('terminal', 16)}<b>连接一台 Linux 服务器</b></div>
+    <div class="tiny muted" style="margin:10px 0 18px;line-height:1.95">
+      填 SSH 账号即可 —— 目标机不用安装任何东西，开着 <span class="mono">sshd</span> 就行。<br>
+      凭据只保存在这台电脑上，不会上传到任何地方。
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <input class="inp" id="cnAddr" placeholder="服务器地址，如 192.168.1.10 或 10.0.0.5:2222" autocomplete="off">
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <input class="inp" id="cnUser" placeholder="用户名，如 root" style="flex:1;min-width:150px" autocomplete="off">
+        <input class="inp" id="cnPass" type="password" placeholder="密码" style="flex:1;min-width:150px" autocomplete="off">
+      </div>
+      <div class="row" style="gap:10px;margin-top:2px">
+        <button class="btn btn-primary" id="cnGo">连接</button>
+        <span class="tiny muted" id="cnTip"></span>
+      </div>
+      <div class="tiny muted">要用密钥登录或管理多台主机：先连上一台，再进「SSH 终端」添加。</div>
+    </div>
+  </div>`;
+
+  const el = (s) => view.querySelector(s);
+  const tip = (msg) => { el('#cnTip').textContent = msg; };
+
+  const go = async () => {
+    const btn = el('#cnGo');
+    if (btn.disabled) return;
+    const raw = el('#cnAddr').value.trim();
+    const user = el('#cnUser').value.trim();
+    const pass = el('#cnPass').value;
+    if (!raw) { tip('先填服务器地址'); el('#cnAddr').focus(); return; }
+    if (!user) { tip('还要填用户名'); el('#cnUser').focus(); return; }
+
+    let host = raw;
+    let port = 22;
+    const m = raw.match(/^\[(.+)\]:(\d+)$/) || raw.match(/^([^:]+):(\d+)$/);
+    if (m) { host = m[1]; port = parseInt(m[2], 10); }
+
+    btn.disabled = true;
+    tip('正在连接 ' + host + '…');
+    let saved;
+    try {
+      saved = await api('/api/ssh/host/save', {
+        method: 'POST',
+        body: JSON.stringify({ name: user + '@' + host, host, port, user, auth: 'password', password: pass }),
+      });
+    } catch (err) {
+      btn.disabled = false;
+      tip('保存失败：' + err.message);
+      return;
+    }
+    try {
+      await api('/api/host/select', { method: 'POST', body: JSON.stringify({ id: saved.id }) });
+    } catch (err) {
+      btn.disabled = false;
+      // 主机已经存下了，只是这次没连上；下次可以在数据源里直接选它
+      tip('连不上：' + err.message);
+      return;
+    }
+    location.reload();
+  };
+
+  el('#cnGo').addEventListener('click', go);
+  ['#cnAddr', '#cnUser', '#cnPass'].forEach((s) => {
+    el(s).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
+  });
+  el('#cnAddr').focus();
+}
+
 // 非 Linux 平台选「本机」时的说明页：把定位说清楚，别让人对着满屏 0 猜是不是坏了。
 // area 为空表示首页，非空表示某个具体页面（「硬盘存储 需要一台 Linux 主机」）。
 function renderNeedHost(view, area) {
@@ -592,7 +664,13 @@ function renderNeedHost(view, area) {
 function renderHome(view, d) {
   // Windows / macOS 上选「本机」是没有意义的：采集全照 Linux 的 /proc、/sys 写，
   // 硬画出来就是满屏 0 和 null（还会把前端带崩）。这里直接换成说明页。
-  if (!SRC.remote && SRC.local_ok === false) { renderNeedHost(view, ''); return; }
+  if (!SRC.remote && SRC.local_ok === false) {
+    // 一台主机都没有时，直接给连接表单；已经有主机才显示「换一台」的说明页
+    const hasHost = (SRC.hosts || []).some((x) => x.kind !== 'local');
+    if (hasHost) renderNeedHost(view, '');
+    else renderConnect(view);
+    return;
+  }
   const h = d.host;
   const mem = d.mem;
   const cpu = d.cpu;
@@ -887,6 +965,14 @@ function paintSrc() {
     return;
   }
   if (SRC.local_ok === false) {
+    // 一台主机都没有时，首屏已经是连接表单，横幅再喊一次只会显得重复；先不显示。
+    const hasHost = (SRC.hosts || []).some((x) => x.kind !== 'local');
+    if (!hasHost) {
+      bn.hidden = true;
+      bn.innerHTML = '';
+      delete bn.dataset.act;
+      return;
+    }
     // 非 Linux 上「本机」读不到东西，把话说明白，顺手给出唯一正确的下一步
     const os = SRC.platform === 'windows' ? 'Windows' : SRC.platform === 'darwin' ? 'macOS' : '这个系统';
     bn.hidden = false;
@@ -930,14 +1016,18 @@ function srcPickDialog() {
       ${h.id === cur ? '<span class="chip ok">当前</span>' : ''}
     </button>`;
   }).join('');
+  const empty = `<div class="empty" style="line-height:1.9">还没连过任何主机。<br>在首页填地址、用户名、密码就能直接连上。</div>`;
   root.innerHTML = `<div class="mask"><div class="modal src-modal">
     <div class="modal-h">选择数据源</div>
     <div class="modal-b">
       <div class="src-tip">选一台机器，面板就通过 SSH 读它的数据——那台机器上不用装任何东西。
         主机来自「SSH 终端」的主机簿，凭据也存在那里。</div>
-      <div class="src-list">${rows || '<div class="empty">还没有别的主机，先去「SSH 终端」添加一台</div>'}</div>
+      <div class="src-list">${rows || empty}</div>
     </div>
-    <div class="modal-f"><button class="btn" data-close="1">取消</button></div>
+    <div class="modal-f">
+      ${rows ? '' : '<button class="btn btn-primary" data-act="src-connect">去连接</button>'}
+      <button class="btn" data-close="1">取消</button>
+    </div>
   </div></div>`;
   root.querySelector('.mask').addEventListener('click', (ev) => {
     if (ev.target.classList.contains('mask') || ev.target.dataset.close) root.innerHTML = '';
