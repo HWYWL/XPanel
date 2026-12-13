@@ -93,7 +93,8 @@ CI（`.github/workflows/release.yml`）不重复实现构建，只做四件事�
 |---|---|---|---|
 | linux amd64 / arm64（服务器） | `ubuntu-24.04` | 0 | — |
 | linux 桌面 amd64 | `ubuntu-24.04`（装 libgtk-3-dev + libwebkit2gtk-4.1-dev） | 1 | `window gtk3` |
-| darwin arm64 / amd64 | `macos-14` | 1 | `window` |
+| linux 桌面 arm64 | `ubuntu-24.04-arm`（同上依赖） | 1 | `window gtk3` |
+| darwin arm64 / amd64 | `macos-latest` | 1 | `window` |
 | windows amd64 / arm64 | `windows-2022` | 0 | `window` + `-H windowsgui` |
 
 Linux 那两条服务器矩阵还会调 `scripts/package-linux.sh` 出两个主流发行版格式：
@@ -106,6 +107,21 @@ brp 的 strip 与 build-id（交叉打包时宿主 strip 认不出 ARM 二进制
 macOS 的矩阵还会调 `scripts/package-macos.sh`，把裸二进制装进 `XPanel.app`
 （Info.plist 里 bundle id `com.hwywl.xpanel`、`LSMinimumSystemVersion` 10.15），
 再出 `.app.zip` 与 `.dmg`——裸二进制在 mac 上没有 Dock 图标和菜单栏，套壳才像正常应用。
+
+Windows 的矩阵调 `scripts/package-windows.sh` + `packaging/windows/xpanel.nsi` 出 NSIS 安装包。
+几个决定：
+
+- **per-user 安装**：`RequestExecutionLevel user` + `InstallDir $LOCALAPPDATA\Programs\XPanel`，
+  双击装上不弹 UAC。客户端只服务本机（127.0.0.1:8686、免登录），装到用户自己目录语义上就对；
+  装到 `Program Files` 反而要提权，而且程序往安装目录写数据会失败。
+- 卸载项写在 HKCU（「设置 → 应用」里能看到），带 `QuietUninstallString` 供静默卸载；
+  卸载器先 `taskkill` 掉正在跑的实例，再删文件/快捷方式，最后问要不要连配置一起删。
+- `.nsi` 是 UTF-8 且不带 BOM，必须给 makensis 加 `-INPUTCHARSET UTF8`，否则 3.10 直接报
+  `Bad text encoding`——中文界面的 installer 都会踩这一脚。
+- CI 打完包后立刻在自己身上**静默装一遍 → 查文件/快捷方式/注册表版本 → 静默卸载 → 查残留**，
+  任何一步对不上就让作业红掉。安装包这种东西不能只验证「文件生成了」。
+- Windows 上 `%LOCALAPPDATA%\XPanel` 才是数据目录（见 `defaultDataDir`）；老版本写过的
+  `%USERPROFILE%\.xpanel` 与 `<系统盘>\var\lib\xpanel` 会被继续沿用，避免升级后配置「消失」。
 
 定时巡检（每 6 小时）走同一套判断：源码版本有、Release 没有就补发，防止推送事件丢了导致
 某个版本永远没出包。

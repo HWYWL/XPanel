@@ -41,9 +41,10 @@ Linux 服务器那份（deb/rpm 装的也是它）是纯 Go 静态二进制，�
 | Linux amd64 / arm64 | `xpanel-linux-*` | 完整 | 装上去就是面板本体（纯 Go，无图形库依赖） |
 | Debian / Ubuntu | `xpanel_<版本>_amd64.deb` / `_arm64.deb` | 完整 | `dpkg -i` 装完即注册 systemd 服务 |
 | RHEL / Fedora / openSUSE | `xpanel-<版本>-1.x86_64.rpm` / `.aarch64.rpm` | 完整 | `rpm -Uvh` 同上 |
-| Windows amd64 / arm64 | `xpanel-windows-*.exe` | 只有主机名、磁盘容量 | 客户端：双击弹自己的窗口，SSH 连一台 Linux 主机看那台机器 |
+| Windows amd64 / arm64 | `xpanel-<版本>-windows-*-setup.exe` | 只有主机名、磁盘容量 | **安装包**：双击装到当前用户（不要管理员），带开始菜单/桌面快捷方式与卸载器 |
+| Windows amd64 / arm64 | `xpanel-windows-*.exe` | 同上 | 免安装单文件：双击弹自己的窗口，SSH 连一台 Linux 主机看那台机器 |
 | macOS arm64 / amd64 | `xpanel-darwin-*`、`xpanel-<版本>-macos-*.app.zip` / `.dmg` | 同上 | 同上；解压或挂载后拖进「应用程序」，双击即开 |
-| Linux 桌面 amd64 | `xpanel-desktop-linux-amd64` | 完整 | 同上，Wails 窗口版（需 GTK3 + WebKit2GTK 4.1） |
+| Linux 桌面 amd64 / arm64 | `xpanel-desktop-linux-*` | 完整 | 同上，Wails 窗口版（需 GTK3 + WebKit2GTK 4.1） |
 | HarmonyOS | `xpanel-harmony-unsigned.hap` | 不适用 | 壳：Web 组件加载局域网里的面板，功能与浏览器一致 |
 
 Windows / macOS 的读数照着 Linux 的 `/proc`、`/sys` 写，硬画本机只会得到一排 0，
@@ -102,7 +103,8 @@ git commit -am "chore: release 1.1.0" && git push
 
 Windows / macOS / Linux 桌面的产物是**给自己用的客户端**，不是要部署到服务器的服务：
 
-1. 双击 `xpanel-windows-amd64.exe`（或打开 `XPanel.app`）—— 直接弹出一个 **XPanel 自己的窗口**：
+1. 双击 `xpanel-<版本>-windows-amd64-setup.exe` 装一下（或者直接双击免安装的 `xpanel-windows-amd64.exe`；
+   macOS 打开 `XPanel.app`）—— 直接弹出一个 **XPanel 自己的窗口**：
    没有地址栏、没有标签栏，任务栏 / Dock 图标就是 XPanel；
 2. 窗口里是连接表单：服务器地址、用户名、密码 → 回车；
 3. 关窗口就等于退出程序，后台的 HTTP 服务一起停，不会留残进程。
@@ -110,14 +112,19 @@ Windows / macOS / Linux 桌面的产物是**给自己用的客户端**，不是�
 连上之后和浏览器访问服务器面板完全一样：CPU、内存、磁盘、进程、Docker、终端全都有。
 **目标服务器上不需要安装任何东西**，开着 `sshd` 就行。
 
+Windows 安装包是 **per-user** 的：装到 `%LOCALAPPDATA%\Programs\XPanel`、配置与数据放
+`%LOCALAPPDATA%\XPanel`，**全程不弹 UAC**，卸载在「设置 → 应用」里点一下就行
+（卸载器会问要不要连配置一起删）。它在 CI 里会被自动静默安装一遍再卸载一遍，
+确认装得上、卸得干净才发版。
+
 窗口是怎么来的：三个平台共用一份 [Wails v3](https://v3.wails.io/) 窗口代码（`src/appwindow.go`，
 `window` 构建标签），底下的 webview 是各系统自带的——Windows 用 **WebView2**（Win10 1803+ / Win11
 自带运行时，`WebView2Loader.dll` 已按架构内嵌进 exe，仍是单文件）、macOS 用 **WKWebView**、
 Linux 用 **WebKitGTK**（`-tags "window gtk3"`，对应 webkit2gtk-4.1）。
 
 Linux 的服务器二进制**不带**这个标签：它必须是纯 Go、静态链接，才能装到 NAS、容器、
-没有图形库的机器上。所以 Linux 桌面客户端单独叫 `xpanel-desktop-linux-amd64`，
-`make desktop-linux` 编它。
+没有图形库的机器上。所以 Linux 桌面客户端单独叫 `xpanel-desktop-linux-<arch>`，
+`make desktop-linux` 编它（arm64 在 CI 上由 `ubuntu-24.04-arm` 原生编）。
 
 | 行为 | 桌面版（Windows / macOS / Linux 桌面） | 服务器版（Linux） |
 |---|---|---|
@@ -145,13 +152,18 @@ make linux     # linux amd64 / arm64（服务器形态，纯 Go）
 make all       # linux / macOS / Windows 各 amd64 + arm64，全在 dist/
 make desktop-linux  # Linux 桌面客户端（窗口版，需 CGO + GTK3/WebKit2GTK 4.1）
 make pkg       # 再把两个 Linux 产物打成 deb + rpm（pkg-deb / pkg-rpm 只打一种）
+make pkg-win   # 把两个 Windows 产物打成安装包（需要 makensis，见下）
 make run       # 开发模式：127.0.0.1:8686，数据写 ./data
 make run-window  # 开发模式 + 窗口（调试窗口本身时用）
 ```
 
 macOS 的窗口必须 CGO，只能在 mac 上编：`make macos`；`.app` / `.dmg` 用
 `bash scripts/package-macos.sh arm64` 打。CI 就是这么分工的（Linux 桌面在 ubuntu runner、
-macOS 在 macos-14、Windows 在 windows-2022）。
+Linux 桌面 arm64 在 ubuntu-24.04-arm、macOS 在 macos-latest、Windows 在 windows-2022）。
+
+Windows 安装包用 NSIS 打，本机要先有 `makensis`（`choco install nsis`，或把官方 zip 解压后
+`NSIS_DIR=<解压目录> make pkg-win`）。装到 CI 之外的方式只有这一种，产物是
+`dist/xpanel-<版本>-windows-<架构>-setup.exe`。
 
 包管理器安装（最有仪式感的方式，装完就是开机自启的服务）：
 
