@@ -4,8 +4,15 @@ on:
 permissions:
   contents: read
 jobs:
-  p:
-    name: 探一下 macos-14 能不能拿到 runner
-    runs-on: macos-14
+  latest:
+    runs-on: macos-latest
     steps:
-      - run: uname -a && sw_vers
+      - run: uname -a
+  v15:
+    runs-on: macos-15
+    steps:
+      - run: uname -a
+  v13:
+    runs-on: macos-13
+    steps:
+      - run: uname -a
