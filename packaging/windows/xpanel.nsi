@@ -3,8 +3,8 @@
 ; 不要直接调 makensis，用 scripts/package-windows.sh：它负责找 makensis、转换路径、
 ; 把 VER / ARCH / SRC / OUT / ICON 这些宏传进来。
 ;
-;   makensis -DVER=1.0.1 -DVER4=1.0.1.0 -DARCH=amd64 \
-;            -DSRC=<...>\xpanel-windows-amd64.exe -DOUT=<...>\xpanel-1.0.1-windows-amd64-setup.exe \
+;   makensis -DVER=<版本> -DVER4=<版本.0> -DARCH=<amd64|arm64> \
+;            -DSRC=<...>\xpanel-windows-<arch>.exe -DOUT=<...>\xpanel-<版本>-windows-<arch>-setup.exe \
 ;            -DICON=<...>\xpanel.ico packaging\windows\xpanel.nsi
 
 Unicode true
