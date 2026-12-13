@@ -69,6 +69,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
           INPUT_FORCE: ${{ github.event.inputs.force }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
 
@@ -100,7 +101,9 @@ jobs:
             echo "触发方式：手动强制编译"
           else
             version="$cur"
-            before="${GITHUB_EVENT_BEFORE:-}"
+            # github.event.before 是推送前的 HEAD；Actions 不会把它放进环境变量，
+            # 早先写成 ${GITHUB_EVENT_BEFORE} 一直是空值，推送触发的路径从来没真正生效过。
+            before="${BEFORE_SHA:-}"
             if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ]; then
               echo "无前序提交（首次推送），跳过；需要产物请手动 Run workflow"
             else
