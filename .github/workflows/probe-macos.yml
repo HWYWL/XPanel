@@ -1,0 +1,11 @@
+name: probe-macos
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  p:
+    name: 探一下 macos-14 能不能拿到 runner
+    runs-on: macos-14
+    steps:
+      - run: uname -a && sw_vers
