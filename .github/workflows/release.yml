@@ -3,7 +3,7 @@ name: release
 # 什么时候编：
 #   1. push 到 main 且本次提交改了 src/main.go 里的 version 常量 -> 编译 + 发 Release
 #   2. push 形如 v1.2.3 的 tag -> 编译 + 发 Release（版本号以 tag 为准）
-#   3. 手动 Run workflow -> 可指定版本号 / 强制编译
+#   3. 手动 Run workflow -> 可指定版本号 / 强制编译 / 只编不发版（dry_run，验证矩阵用）
 #   4. 定时巡检（每 6 小时）-> 源码版本有、Release 没有的，自动补发
 # 产物是**不压缩的可执行文件**，直接挂到 Release 上；鸿蒙 HAP 一并附上。
 on:
@@ -22,6 +22,10 @@ on:
         description: "强制编译（版本号没变也编）"
         type: boolean
         default: true
+      dry_run:
+        description: "只编译不发版（验证构建矩阵用，产物只留在 Actions artifact 里）"
+        type: boolean
+        default: false
 
 # 发 Release 需要写权限；默认 token 权限是只读的
 permissions:
@@ -234,7 +238,8 @@ jobs:
   release:
     name: 发 Release
     needs: [detect, build]
-    if: needs.detect.outputs.build == 'true'
+    # dry_run 只验证构建矩阵，不建 tag、不发 Release
+    if: needs.detect.outputs.build == 'true' && github.event.inputs.dry_run != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
