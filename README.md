@@ -40,8 +40,8 @@ sudo ./scripts/install.sh        # 装二进制 + systemd unit 并启动
 | Linux amd64 / arm64 | `xpanel-linux-*` | 完整 | 装上去就是面板本体 |
 | Debian / Ubuntu | `xpanel_<版本>_amd64.deb` / `_arm64.deb` | 完整 | `dpkg -i` 装完即注册 systemd 服务 |
 | RHEL / Fedora / openSUSE | `xpanel-<版本>-1.x86_64.rpm` / `.aarch64.rpm` | 完整 | `rpm -Uvh` 同上 |
-| Windows amd64 / arm64 | `xpanel-windows-*.exe` | 只有主机名、磁盘容量 | 当控制台：SSH 连一台 Linux 主机看那台机器 |
-| macOS arm64 / amd64 | `xpanel-darwin-*` | 同上 | 同上 |
+| Windows amd64 / arm64 | `xpanel-windows-*.exe` | 只有主机名、磁盘容量 | 客户端：双击弹自己的窗口，SSH 连一台 Linux 主机看那台机器 |
+| macOS arm64 / amd64 | `xpanel-darwin-*` | 同上 | 同上（用默认浏览器开窗口） |
 | HarmonyOS | `xpanel-harmony-unsigned.hap` | 不适用 | 壳：Web 组件加载局域网里的面板，功能与浏览器一致 |
 
 Windows / macOS 的读数照着 Linux 的 `/proc`、`/sys` 写，硬画本机只会得到一排 0，
@@ -100,18 +100,27 @@ git commit -am "chore: release 1.1.0" && git push
 
 Windows 和 macOS 的产物是**给自己用的客户端**，不是要部署到服务器的服务：
 
-1. 双击 `xpanel-windows-amd64.exe`（macOS 是 `xpanel-darwin-arm64`）；
-2. 浏览器自动打开 `http://127.0.0.1:8686`（端口被占就加 `-listen 127.0.0.1:8687`）；
-3. 首屏就是一个连接表单：服务器地址、用户名、密码 → 回车。
+1. 双击 `xpanel-windows-amd64.exe` —— 直接弹出一个 **XPanel 自己的窗口**：没有地址栏、没有标签栏，
+   任务栏图标就是 XPanel；
+2. 窗口里是连接表单：服务器地址、用户名、密码 → 回车；
+3. 关窗口就等于退出程序，后台的 HTTP 服务一起停，不会留残进程。
 
 连上之后和浏览器访问服务器面板完全一样：CPU、内存、磁盘、进程、Docker、终端全都有。
 **目标服务器上不需要安装任何东西**，开着 `sshd` 就行。
 
+窗口是怎么来的：Windows 用进程内的 **WebView2**（Win10 1803+ / Win11 自带运行时），
+`WebView2Loader.dll` 已经按架构内嵌进 exe，所以还是单文件、不需要装别的东西。
+macOS 和 Linux 暂时仍用默认浏览器打开——它们的 WKWebView / WebKitGTK 需要 CGO 加系统库，
+会让交叉编译和 CI 变复杂；界面完全一样，只是多一个浏览器窗口。
+
 | 行为 | 桌面版（Windows / macOS） | 服务器版（Linux） |
 |---|---|---|
+| 启动形态 | Windows 弹自己的窗口；macOS 开浏览器 | 只监听端口，不弹任何东西 |
 | 默认监听 | `127.0.0.1:8686`（只有本机能访问） | `0.0.0.0:8686` |
 | 登录鉴权 | 不需要（单机单用户，本地可信） | 首次打开强制设管理员密码 |
-| 启动后开浏览器 | 是（`-open=false` 可关） | 有图形会话才开 |
+
+`-window=false` 可以关掉内嵌窗口改回浏览器；`-open=false` 则连浏览器也不开（纯后台跑）。
+想换窗口尺寸或标题，改 `src/appwindow_windows.go` 里的 `WindowOptions`。
 
 想让局域网里别人也用你这台机器上的面板：
 

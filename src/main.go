@@ -36,7 +36,8 @@ func main() {
 	listen := flag.String("listen", env("XPANEL_LISTEN", defListen),
 		"监听地址：桌面版默认 127.0.0.1:8686，服务器默认 0.0.0.0:8686")
 	sock := flag.String("sock", env("XPANEL_SOCK", ""), "unix socket 路径（可选）")
-	open := flag.Bool("open", true, "启动后自动打开浏览器（无图形会话时自动跳过）")
+	open := flag.Bool("open", true, "启动后自动打开浏览器（有内嵌窗口时不生效）")
+	window := flag.Bool("window", true, "用自己的窗口打开（Windows 内嵌 WebView2，失败自动退回浏览器）")
 	flag.StringVar(&dataDir, "data", env("XPANEL_DATA_DIR", defaultDataDir()), "数据目录")
 	flag.Parse()
 
@@ -136,10 +137,22 @@ func main() {
 	if clientMode {
 		log.Printf("客户端模式：只监听本机、无需登录；要让局域网里别人访问，用 -listen 0.0.0.0:8686")
 	}
+	// 先把服务跑起来：窗口里的页面、和可能的浏览器，都靠这一个 listener
+	go func() { errs <- (&http.Server{Handler: handler}).Serve(ln) }()
+
+	// 桌面版默认用自己的窗口，不甩一个浏览器标签页给用户。
+	// 窗口一关就等于退出程序——不然服务还在后台跑，用户会以为没关掉。
+	if *window && windowSupported() {
+		if err := runAppWindow(browserURL(*listen), "XPanel"); err == nil {
+			log.Printf("窗口已关闭，退出")
+			os.Exit(0)
+		} else {
+			log.Printf("内嵌窗口起不来（%v），改用浏览器", err)
+		}
+	}
 	if *open && (clientMode || desktop || openSet) {
 		go openUILater(browserURL(*listen))
 	}
-	go func() { errs <- (&http.Server{Handler: handler}).Serve(ln) }()
 	log.Fatal(<-errs)
 }
 

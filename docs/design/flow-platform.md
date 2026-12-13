@@ -46,6 +46,25 @@ Windows 和 macOS 上「本机」没有可读数据，这是预期行为，不�
   在本机模式下统一换成说明页，不渲染一排 0
 - SSH 终端、软件设置、关于产品、通知中心照常可用
 
+## 桌面窗口（Windows）
+
+Windows 版默认不甩浏览器标签页，而是用**进程内 WebView2** 开一个自己的窗口：
+
+- 实现在 `src/appwindow_windows.go`（`//go:build windows`），非 Windows 的
+  `appwindow_other.go` 让 `windowSupported()` 返回 false，走的还是浏览器那条路
+- 依赖 `github.com/jchv/go-webview2`，它是纯 Go（syscall + COM），不需要 CGO；
+  `WebView2Loader.dll` 按 386/amd64/arm64 分别 `go:embed` 进二进制，**产物仍是单文件**
+- 运行时用的是系统里的 WebView2 Runtime（Win11 自带，Win10 1803+ 基本都有），
+  没装时 `NewWithOptions` 返回 nil，我们记一句日志并自动退回浏览器，不会崩
+- `runtime.LockOSThread` 是必须的：窗口创建和消息循环要在同一个 UI 线程
+- 窗口一关就 `os.Exit(0)`——否则 HTTP 服务还在后台跑，用户会以为没退出
+- 尺寸/标题在 `WindowOptions` 里改（当前 1360×880、居中、标题 `XPanel`）
+
+macOS（WKWebView）和 Linux（WebKitGTK）没做：两者都要 CGO 加系统库，
+会打破现在「一个 CGO_ENABLED=0 命令交叉编译六个目标」的构建方式，
+而且 Linux 各种发行版的 webkit2gtk 版本还分裂。这两边的体验是开默认浏览器，
+界面完全一致，只是多一层窗口边框。
+
 ## 鸿蒙客户端
 
 `harmony/` 是 ArkTS 工程，不是同一份二进制的移植——鸿蒙应用沙箱只执行方舟字节码，
