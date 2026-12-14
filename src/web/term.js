@@ -53,13 +53,26 @@ async function tmRenderList() {
   const body = document.querySelector('#tmBody');
   if (!body || document.querySelector('#view').dataset.page !== 'term') return;
   await tmLoad();
-  if (!TM.hosts.length) {
+
+  // 内置的「本机」不进主机列表：这一页是「连别的机器」的地方，本机那张卡片占一格
+  // 还容易让人以为是在选数据源。真有本地 shell 可用的（Linux 服务器 / 桌面）改成
+  // 页头一个文字按钮，Windows / macOS 客户端上 local_ok 是 false，就完全不出现。
+  const local = TM.hosts.find((h) => h.kind === 'local');
+  const wrap = document.querySelector('#tmLocalWrap');
+  if (wrap) {
+    wrap.innerHTML = (local && SRC && SRC.local_ok)
+      ? `<button class="btn btn-sm" data-act="tm-conn" data-id="${esc(local.id)}" title="在面板所在机器上开一个本地 shell">本机终端</button>`
+      : '';
+  }
+
+  const hosts = TM.hosts.filter((h) => h.kind !== 'local');
+  if (!hosts.length) {
     body.innerHTML = `<div class="card"><div class="card-head"><b>还没有主机</b></div>
       <div class="hint">点右上角「新增主机」填地址、账号和密码（或私钥路径）就能连。
       密码与私钥只存在本机的 root 权限文件里，不会回传到浏览器。</div></div>`;
     return;
   }
-  body.innerHTML = `<div class="tm-list">${TM.hosts.map(tmCard).join('')}</div>`;
+  body.innerHTML = `<div class="tm-list">${hosts.map(tmCard).join('')}</div>`;
 }
 
 /* ---------------- 表单弹窗 ---------------- */
@@ -303,7 +316,7 @@ PAGES.term = async (view) => {
   tmTeardown();
   // 页头单独包一层：下面的主机卡片要有间距，不能和标题栏贴在一起
   view.innerHTML = `<div class="tm-head">${pageHead('SSH 终端', '从面板直连远端 shell，凭据只留在本机',
-    `<button class="btn btn-primary" data-act="tm-new">${ico('plus', 13)}新增主机</button>`)}</div>` +
+    `<span id="tmLocalWrap"></span><button class="btn btn-primary" data-act="tm-new">${ico('plus', 13)}新增主机</button>`)}</div>` +
     '<div id="tmBody"></div>';
   await tmRenderList();
 };

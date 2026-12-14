@@ -4663,6 +4663,9 @@ tr.sp-catfiles > td { padding: 0 12px 10px; background: var(--card); border-bott
 
 .ab-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr); gap: 12px; margin-top: 12px; align-items: start; }
 .ab-cols .card { margin-top: 0; }
+/* .ab-cols 是网格容器，「数据与隐私」那张卡不是 .card 的相邻兄弟，.card + .card 管不到它，
+   不补这条就会和上面的卡片贴在一起 */
+.ab-cols + .card { margin-top: 12px; }
 
 .ab-log { padding-left: 16px; margin-top: 12px; max-height: 402px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .ab-log-in { position: relative; }

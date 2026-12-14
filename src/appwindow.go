@@ -68,6 +68,10 @@ func runAppWindow(url, title string) error {
 		URL:    url,
 		Width:  1360,
 		Height: 880,
+		// 打开就最大化：面板是密集的表格/图表页，1360×880 只是「小到能用」的兜底，
+		// 每次都要手动点一下最大化太烦。Wails 的 StartState 在窗口创建时生效，
+		// 不会先闪一下小窗口再放大。
+		StartState: application.WindowStateMaximised,
 		Windows: application.WindowsWindow{
 			// 面板只有浅色一套，别跟着系统深色把标题栏和边框弄成黑的
 			Theme: application.Light,
