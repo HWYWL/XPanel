@@ -26,6 +26,7 @@ type hostCardDisk struct {
 	Percent float64 `json:"percent"`
 	Used    int64   `json:"used"`
 	Total   int64   `json:"total"`
+	Parts   int     `json:"parts,omitempty"` // 这块盘上算进来的分区数（>1 时卡片上标一下）
 }
 
 type hostCard struct {
@@ -42,7 +43,7 @@ type hostCard struct {
 	MemUsed  int64          `json:"mem_used"`
 	MemTotal int64          `json:"mem_total"`
 	MemPct   float64        `json:"mem_pct"`
-	Mounts   int            `json:"mounts"`
+	DisksN   int            `json:"disks_n"` // 块数：一块盘分几个区也算一块
 	Disks    []hostCardDisk `json:"disks"`
 	Rx       float64        `json:"rx"` // 字节/秒
 	Tx       float64        `json:"tx"`
@@ -51,6 +52,7 @@ type hostCard struct {
 	Load     string         `json:"load,omitempty"`
 	OS       string         `json:"os,omitempty"`      // 卡片头像用的系统图标名（assets/os/<OS>.svg）
 	OSName   string         `json:"os_name,omitempty"` // 发行版全名，鼠标悬停时给个准话
+	OSVer    string         `json:"os_ver,omitempty"`  // 头像下面那行短版本，如「Debian 12」
 	ProbeMS  int64          `json:"probe_ms,omitempty"`
 }
 
@@ -319,8 +321,83 @@ func skipMount(mount string) bool {
 	return false
 }
 
-func parseDF(s string) (disks []hostCardDisk, mounts int) {
-	seen := map[string]bool{}
+// 伪文件系统的设备名：它们没有物理盘可数，%数字也不代表盘要满了。
+// zram 是压缩过的内存盘（Armbian 把 /var/log 挂上去）、loop 是镜像、sr 是光驱。
+func skipDevice(dev string) bool {
+	switch dev {
+	case "tmpfs", "devtmpfs", "udev", "none", "ramfs", "rootfs", "shm",
+		"efivarfs", "cgroup", "cgroup2", "tracefs", "debugfs", "securityfs",
+		"pstore", "bpf", "configfs", "fusectl", "mqueue", "hugetlbfs",
+		"autofs", "binfmt_misc", "devpts", "proc", "sysfs", "nsfs":
+		return true
+	}
+	base := strings.TrimPrefix(dev, "/dev/")
+	for _, p := range []string{"zram", "loop", "ram", "sr"} {
+		if strings.HasPrefix(base, p) && len(base) > len(p) && base[len(p)] >= '0' && base[len(p)] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+// diskParent 把分区名折回整盘名：/dev/sda2 → /dev/sda，/dev/nvme0n1p2 → /dev/nvme0n1。
+// 一块盘的不同分区在卡片上必须合成一块盘，否则 4 个分区就是「4 块盘」。
+func diskParent(dev string) string {
+	if !strings.HasPrefix(dev, "/dev/") {
+		return dev
+	}
+	name := dev[len("/dev/"):]
+	if strings.Contains(name, "/") { // mapper/…、disk/by-uuid/…：本身就是一卷，各自单算
+		return dev
+	}
+	end := len(name)
+	for end > 0 && name[end-1] >= '0' && name[end-1] <= '9' {
+		end--
+	}
+	if end == len(name) || end == 0 { // 末尾没有分区号，或者整串都是数字
+		return dev
+	}
+	// nvme0n1p2 / mmcblk0p1 / loop0p1 / md0p1：数字前还隔着一个 p
+	if end >= 2 && name[end-1] == 'p' && name[end-2] >= '0' && name[end-2] <= '9' {
+		return "/dev/" + name[:end-1]
+	}
+	// sda1 / vda2 / xvda3：只有这类「字母整盘名 + 数字分区号」才能直接去掉数字。
+	// mmcblk0、nvme0n1、md0 的数字本身就是设备名的一部分，不能碰。
+	stem := name[:end]
+	if !wholeDevStem(stem) {
+		return dev
+	}
+	return "/dev/" + stem
+}
+
+func wholeDevStem(stem string) bool {
+	if stem == "" {
+		return false
+	}
+	for i := 0; i < len(stem); i++ {
+		if stem[i] < 'a' || stem[i] > 'z' {
+			return false
+		}
+	}
+	for _, p := range []string{"sd", "vd", "hd", "xvd", "fd"} {
+		if strings.HasPrefix(stem, p) {
+			return true
+		}
+	}
+	return false
+}
+
+type diskGroup struct {
+	used, total int64
+	mounts      []string        // 这块盘上挂了哪些目录（取来挑一个当显示名）
+	devs        map[string]bool // 已经算过的分区设备名，用来挡掉 bind mount 的重复行
+}
+
+func parseDF(s string) (disks []hostCardDisk, disksN int) {
+	seenMount := map[string]bool{}
+	groups := map[string]*diskGroup{}
+	order := []string{}
+
 	for i, line := range strings.Split(s, "\n") {
 		if i == 0 || strings.TrimSpace(line) == "" {
 			continue
@@ -329,6 +406,7 @@ func parseDF(s string) (disks []hostCardDisk, mounts int) {
 		if len(f) < 6 {
 			continue
 		}
+		dev := f[0]
 		_, err1 := strconv.ParseInt(f[1], 10, 64) // 第二列是总块数，但含 reserved，实际用 used+avail
 		used, err2 := strconv.ParseInt(f[2], 10, 64)
 		avail, err3 := strconv.ParseInt(f[3], 10, 64)
@@ -336,28 +414,57 @@ func parseDF(s string) (disks []hostCardDisk, mounts int) {
 			continue
 		}
 		mount := strings.Join(f[5:], " ")
-		if skipMount(mount) || seen[mount] {
+		if skipDevice(dev) || skipMount(mount) || seenMount[mount] {
 			continue
 		}
-		seen[mount] = true
-		mounts++
 		// df 的 1K 块；total 用 used+avail，避免 reserved 块让百分比永远到不了 100
 		t := (used + avail) * 1024
 		if t < 1<<20 {
 			continue
 		}
-		p := 0.0
-		if t > 0 {
-			p = float64(used*1024) / float64(t) * 100
+		seenMount[mount] = true
+
+		key := diskParent(dev)
+		g := groups[key]
+		if g == nil {
+			g = &diskGroup{devs: map[string]bool{}}
+			groups[key] = g
+			order = append(order, key)
 		}
-		disks = append(disks, hostCardDisk{Mount: mount, Percent: cardRound1(p), Used: used * 1024, Total: t})
+		// 同一个文件系统的 bind mount 会在 df 里重复出现（设备名与容量都一样），
+		// 那种只能算一次；真分区是两个不同的设备名。
+		if g.devs[dev] {
+			continue
+		}
+		g.devs[dev] = true
+		g.mounts = append(g.mounts, mount)
+		g.used += used * 1024
+		g.total += t
 	}
+
+	for _, key := range order {
+		g := groups[key]
+		pick := g.mounts[0]
+		for _, m := range g.mounts {
+			if m == "/" {
+				pick = m
+				break
+			}
+		}
+		p := 0.0
+		if g.total > 0 {
+			p = float64(g.used) / float64(g.total) * 100
+		}
+		disks = append(disks, hostCardDisk{Mount: pick, Percent: cardRound1(p), Used: g.used, Total: g.total, Parts: len(g.mounts)})
+	}
+	disksN = len(disks)
+
 	// 根分区优先，其次按容量从大到小 —— 卡片上先看到的应当是最要紧的那块
 	cardSortDisks(disks)
 	if len(disks) > 2 {
 		disks = disks[:2]
 	}
-	return disks, mounts
+	return disks, disksN
 }
 
 func cardSortDisks(d []hostCardDisk) {
@@ -488,6 +595,57 @@ func cardOS(sec string) (kernel, id, like, name string) {
 	return
 }
 
+// cardOSVer 把 PRETTY_NAME 压成头像下面那一行短版本：Armbian 26.11.3 trixie → Armbian 26.11，
+// Debian GNU/Linux 12 (bookworm) → Debian 12。太长的话卡片上那点宽度放不下。
+func cardOSVer(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	if i := strings.IndexByte(name, '('); i > 0 { // 括号里是代号，删掉
+		name = strings.TrimSpace(name[:i])
+	}
+	f := strings.Fields(name)
+	vi := -1 // 第一段带数字的就是版本号
+	for i, w := range f {
+		if strings.ContainsAny(w, "0123456789") {
+			vi = i
+			break
+		}
+	}
+	head := make([]string, 0, 2)
+	limit := len(f)
+	if vi >= 0 {
+		limit = vi
+	}
+	for i := 0; i < limit; i++ {
+		w := f[i]
+		if w == "GNU/Linux" || (w == "Linux" && len(f) > 1) { // Debian GNU/Linux 12 → Debian 12
+			continue
+		}
+		head = append(head, w)
+		if len(head) >= 2 {
+			break
+		}
+	}
+	out := strings.Join(head, " ")
+	if vi < 0 {
+		return out
+	}
+	ver := strings.TrimPrefix(f[vi], "v")
+	if parts := strings.Split(ver, "."); len(parts) > 2 {
+		ver = parts[0] + "." + parts[1]
+	}
+	if out == "" {
+		return ver
+	}
+	// 两个名字词再加版本通常就超过头像下面那点宽度了，留名字更短的那个写法
+	if len(out)+1+len(ver) > 16 && len(head) > 1 {
+		out = head[0]
+	}
+	return out + " " + ver
+}
+
 /* ---------------- 单台采集 ---------------- */
 
 // probeHost 连上（或复用）一台主机，取回一张卡片。失败时返回带 Err 的卡片而不是 error：
@@ -576,7 +734,7 @@ func probeHost(h SshHost) hostCard {
 		c.MemPct = cardRound1(float64(c.MemUsed) / float64(m.total) * 100)
 	}
 
-	c.Disks, c.Mounts = parseDF(sec["DF"])
+	c.Disks, c.DisksN = parseDF(sec["DF"])
 	if c.Disks == nil {
 		c.Disks = []hostCardDisk{}
 	}
@@ -585,6 +743,7 @@ func probeHost(h SshHost) hostCard {
 		k, id, like, name := cardOS(osSec)
 		c.OS = cardOSBrand(k, id, like, name)
 		c.OSName = name
+		c.OSVer = cardOSVer(name)
 	}
 	return c
 }
@@ -644,7 +803,7 @@ func (s *cardState) probe(h SshHost) hostCard {
 		s.mu.Lock()
 		// 掉线那一轮采不到系统：沿用上一次认出来的图标，别让头像在能连/连不上之间换脸
 		if c.OS == "" && s.card.OS != "" {
-			c.OS, c.OSName = s.card.OS, s.card.OSName
+			c.OS, c.OSName, c.OSVer = s.card.OS, s.card.OSName, s.card.OSVer
 		}
 		s.card, s.at, s.busy = c, time.Now(), false
 		s.mu.Unlock()

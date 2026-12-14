@@ -36,7 +36,7 @@ function hcBody(h) {
 
   const diskBlock = disks.length
     ? disks.map((d) => `<div class="hc-disk">
-        <span class="hc-dm mono">${esc(d.mount)}</span>
+        <span class="hc-dm mono">${esc(d.mount)}${d.parts > 1 ? ` <em class="hc-dp">${d.parts} 分区</em>` : ''}</span>
         ${hcBar(d.percent)}
         <span class="hc-dv">${fmtBytes(d.used)} / ${fmtBytes(d.total)}</span>
       </div>`).join('')
@@ -55,7 +55,7 @@ function hcBody(h) {
     </div>
     <div class="hc-col hc-col-disk">
       <div class="hc-ch"><span>磁盘</span><b style="color:${hcColor(levelOf(worst.percent))}">${worst.percent.toFixed(0)}%</b>
-        ${h.mounts > 1 ? `<em class="hc-mounts">${h.mounts} 个挂载点</em>` : ''}</div>
+        ${h.disks_n > 1 ? `<em class="hc-mounts">${h.disks_n} 块盘</em>` : ''}</div>
       ${diskBlock}
     </div>
     <div class="hc-col">
@@ -73,13 +73,19 @@ function hcRowClass(h) {
   return 'hc' + (h.online ? '' : ' off') + (h.current ? ' cur' : '');
 }
 
+// 头像：发行版官方图标 + 底下那行短版本（后端认不出来时一律按 Linux 处理）
+function hcOSBlock(h) {
+  const os = h.os || 'linux';
+  const tip = h.os_name || os;
+  return `<span class="hc-osb" title="${esc(tip)}">
+      <span class="hc-av"><img src="assets/os/${esc(os)}.svg" alt="" width="22" height="22"></span>
+      ${h.os_ver ? `<span class="hc-ver">${esc(h.os_ver)}</span>` : ''}
+    </span>`;
+}
+
 function hcRowInner(h) {
-  // 头像优先用发行版官方图标（后端从 /etc/os-release 认出来的），认不出来才退回首字母
-  const av = h.os
-    ? `<span class="hc-av" title="${esc(h.os_name || h.os)}"><img src="assets/os/${esc(h.os)}.svg" alt="" width="22" height="22"></span>`
-    : `<span class="hc-av">${esc((h.name || '?').trim().charAt(0).toUpperCase() || '?')}</span>`;
   return `<div class="hc-lead">
-      ${av}
+      ${hcOSBlock(h)}
       <span class="hc-id">
         <b class="hc-name">${esc(h.name)}</b>
         <em class="hc-addr mono">${esc(h.addr)}${h.user && h.kind !== 'local' ? ' · ' + esc(h.user) : ''}${h.current ? '<span class="chip ok hc-cur">当前</span>' : ''}</em>
