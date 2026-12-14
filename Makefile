@@ -2,7 +2,7 @@ SHELL := /bin/bash
 GO    ?= go
 # 版本号与 src/main.go 的 version 常量保持一致；这里用 -X 注入只是为了
 # 让 CI 可以不改源码就打不同版本，正常构建两组值相同。
-VER   ?= 1.0.2
+VER   ?= 1.1.0
 BUILD ?= $(shell date +%Y%m%d-%H%M)
 LDFLAGS := -s -w -X main.version=$(VER) -X main.buildNum=$(BUILD)
 # 递归赋值：GUI 是按目标平台定的，必须等到具体目标才知道要不要 -H windowsgui
