@@ -105,10 +105,12 @@ echo "编译 c-shared → $out"
 # 装上手机就找不到了。
 # netgo/osusergo：android 的 cgo 版 net 跟鸿蒙 sysroot 的 socklen_t 类型对不上
 # （getnameinfo 的参数类型冲突），而且手机上也不需要 libc 的 NSS，纯 Go 实现更稳。
+# -s -w 去掉符号表和调试信息：HAP 里就这一个 so，不 strip 是 22MB、strip 后 12MB。
+# Go 的 panic 栈靠自己的 pclntab，strip 后照样能打出函数名和行号。
 CGO_LDFLAGS="-L$stub -Wl,--as-needed" \
 CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$cc" \
   go build -tags "ohos netgo osusergo" -buildmode=c-shared -trimpath \
-  -ldflags "-extldflags=-Wl,-soname,libxpanel.so" -o "$out" .
+  -ldflags "-s -w -extldflags=-Wl,-soname,libxpanel.so" -o "$out" .
 rm -f "${out%.so}.h"
 ls -lh "$out"
 echo "完成。接着编 HAP：make hap（或在 DevEco 里直接 Run）"
