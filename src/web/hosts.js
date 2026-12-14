@@ -95,7 +95,7 @@ function hcRowInner(h) {
       ${hcOSBlock(h)}
       <span class="hc-id">
         <b class="hc-name">${esc(h.name)}</b>
-        <em class="hc-addr mono">${esc(h.addr)}${h.user && h.kind !== 'local' ? ' · ' + esc(h.user) : ''}${h.current ? '<span class="chip ok hc-cur">当前</span>' : ''}</em>
+        <em class="hc-addr mono">${esc(h.addr)}${h.current ? '<span class="chip ok hc-cur">当前</span>' : ''}</em>
       </span>
     </div>
     ${hcBody(h)}`;

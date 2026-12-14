@@ -221,6 +221,7 @@ func ssFromProc(args string) (string, error) {
 	if udp {
 		files = append(files, "/proc/net/udp", "/proc/net/udp6")
 	}
+	hostPrefetch(files...) // 4 个文件合成一跳，别为每个文件走一次 SFTP
 
 	type row struct {
 		proto, state, local, peer string
@@ -355,37 +356,94 @@ func procNetAddr(s string, v6 bool) string {
 	return "[" + net.IP(raw[:]).String() + "]:" + strconv.Itoa(int(port))
 }
 
+// socket inode → 进程 的扫描结果缓存：总览里「监听端口」和「连接」会先后各要一次，
+// 15 秒内共用一份，别把上百个进程的 fd 扫两遍（弱 CPU 的 OpenWrt 上这一遍就是 6-8 秒）
+var sockProcCache struct {
+	sync.Mutex
+	at  time.Time
+	val map[string]string
+}
+
+func sockProcReset() {
+	sockProcCache.Lock()
+	sockProcCache.val, sockProcCache.at = nil, time.Time{}
+	sockProcCache.Unlock()
+}
+
+// socketProcMap 扫一遍 /proc/*/fd，得到 inode → users:(("sshd",pid=812,fd=3))
+//
+// 不能用 `for f in /proc/*/fd/*; readlink`：每个 fd 一次 readlink 进程，
+// 169 个进程 1600 个 fd 就是 1600 次 fork，实测 6-8 秒。
+// 换成一条 `ls -l` + awk（getline 读 comm 是内建的，不 fork），实测 0.24 秒。
+func socketProcMap() map[string]string {
+	sockProcCache.Lock()
+	if sockProcCache.val != nil && time.Since(sockProcCache.at) < 12*time.Second {
+		v := sockProcCache.val
+		sockProcCache.Unlock()
+		return v
+	}
+	sockProcCache.Unlock()
+
+	// busybox 的 awk 不支持正则里写 \/，所以不用 /…/ 匹配，全部走 index/substr
+	const script = `ls -l /proc/[0-9]*/fd/ 2>/dev/null | awk '
+{
+  line=$0
+  s=index(line," -> socket:[")
+  if (s>0) {
+    t=substr(line,s+12)
+    ino=substr(t,1,length(t)-1)
+    left=substr(line,1,s-1)
+    n=split(left,b," ")
+    fd=b[n]
+    if (!(pid in cm)) {
+      c="?"
+      f="/proc/" pid "/comm"
+      if ((getline c < f) <= 0) c="?"
+      sub(/\n$/,"",c)
+      cm[pid]=c
+      close(f)
+    }
+    print ino "|" pid "|" fd "|" cm[pid]
+    next
+  }
+  if (substr(line,1,6)=="/proc/" && substr(line,length(line))==":") {
+    x=substr(line,7)
+    pid=substr(x,1,index(x,"/")-1)
+  }
+}'`
+	ctx, cancel := contextWithTimeout(8 * time.Second)
+	defer cancel()
+	b, err := hostCommandContext(ctx, "sh", "-c", script).Output()
+	if err != nil && len(b) == 0 {
+		return map[string]string{}
+	}
+	m := map[string]string{}
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Split(strings.TrimSpace(line), "|")
+		if len(f) < 4 || f[0] == "" {
+			continue
+		}
+		name := "?"
+		if f[3] != "" {
+			name = f[3]
+		}
+		m[f[0]] = fmt.Sprintf(`users:(("%s",pid=%s,fd=%s))`, name, f[1], f[2])
+	}
+	sockProcCache.Lock()
+	sockProcCache.val, sockProcCache.at = m, time.Now()
+	sockProcCache.Unlock()
+	return m
+}
+
 // procBySocketInode 拼出「socket inode → 进程」。一条 shell 脚本在目标机上跑完，
 // 不用为每个 pid 走一次 SFTP —— 远端那样要几百个往返。
 func procBySocketInode(need map[string]bool) map[string]string {
 	out := map[string]string{}
-	const script = `for f in /proc/[0-9]*/fd/*; do
-  l=$(readlink "$f" 2>/dev/null) || continue
-  case "$l" in
-    socket:\[*\])
-      pid=${f#/proc/}; pid=${pid%%/*}
-      fd=${f##*/}
-      ino=${l#socket:[}; ino=${ino%]}
-      echo "$ino|$pid|$fd|$(cat /proc/$pid/comm 2>/dev/null)"
-      ;;
-  esac
-done`
-	ctx, cancel := contextWithTimeout(6 * time.Second)
-	defer cancel()
-	b, err := hostCommandContext(ctx, "sh", "-c", script).Output()
-	if err != nil && len(b) == 0 {
-		return out
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.Split(strings.TrimSpace(line), "|")
-		if len(f) < 3 || !need[f[0]] {
-			continue
+	all := socketProcMap()
+	for ino := range need {
+		if v, ok := all[ino]; ok {
+			out[ino] = v
 		}
-		name := "?"
-		if len(f) > 3 && f[3] != "" {
-			name = f[3]
-		}
-		out[f[0]] = fmt.Sprintf(`users:(("%s",pid=%s,fd=%s))`, name, f[1], f[2])
 	}
 	return out
 }

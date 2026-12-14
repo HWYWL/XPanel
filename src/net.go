@@ -45,6 +45,14 @@ func interfaces() []Iface {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
+	// 每块网卡要读 address / operstate / speed 三个文件：远端逐个读是 3×网卡数跳，
+	// 一台带无线和几个 eth 的 OpenWrt 就是三十多跳，一次 cat 全拿回来
+	pf := make([]string, 0, len(names)*3)
+	for _, name := range names {
+		base := "/sys/class/net/" + name
+		pf = append(pf, base+"/address", base+"/operstate", base+"/speed")
+	}
+	hostPrefetch(pf...)
 	counters := readNetCounters()
 
 	rateMu.Lock()

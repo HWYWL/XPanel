@@ -262,6 +262,8 @@ func resetSamplesForSource() {
 		}
 	}
 	hostPlatReset() // 上一台是 OpenWrt、这一台是 macOS 的话，判定不能沿用
+	pfClear()       // 预取缓存是上一台机器的 /proc，绝不能留给下一台
+	sockProcReset() // inode → 进程 的扫描结果同理
 
 	procDumpCache.mu.Lock()
 	procDumpCache.data, procDumpCache.at, procDumpCache.gen = nil, time.Time{}, 0

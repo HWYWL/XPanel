@@ -73,6 +73,9 @@ Windows 和 macOS 上「本机」没有可读数据，这是预期行为，不�
   内存取 `MemAvailable`，磁盘取 `df -P -k` 并剔掉 `/boot`、tmpfs 一类
 - 卡片缓存 4 秒（连不上的 15 秒），请求永远拿「旧值 + 后台补新」，一台慢机器不会卡住整页；
   同时最多连 8 台
+- 连接池按主机 id 存，但每条连接都记着 `用户@地址:端口`：改了 IP / 端口 / 账号就丢掉重连，
+  否则 id 不变、地址变了会继续复用旧连接，卡片显示的还是上一台机器的读数（还标着在线）
+- 卡片行只显示地址，不显示登录账号（账号在编辑弹窗里看）
 - **列表刷新只重画卡片，绝不整页重画**：添加主机的表单在列表之外，跟着重画会让正在输入的
   地址/密码每 5 秒被清空一次（这正是之前「首页一直在刷新、填不进 SSH 信息」的根因）
 - 客户端形态的标志是 `SRC.local_ok === false`；这种形态下侧栏第一项是「我的主机」、
@@ -183,6 +186,22 @@ Windows 的矩阵调 `scripts/package-windows.sh` + `packaging/windows/xpanel.ns
 
 每行一个镜像，右侧是状态标签：最新 / 有更新 / 本地 / 连不上 / 需登录；
 悬停显示原因、用的哪个源、花了多少毫秒。
+
+
+## 远端采集的往返次数（`src/hostio.go` 的 `hostPrefetch`）
+
+远端模式下每一次 `hostReadFile` 都是一跳：内网几毫秒，走穿透 50-200ms。首页总览原先要读
+十几个 `/proc` 文件 + 每块网卡 3 个 `/sys` 文件 + 8 个 `scaling_cur_freq`，串起来在 Tailscale
+上实测 **32.8 秒**才出第一屏。现在：
+
+- `hostPrefetch(paths...)` 用一条 `sh -c 'for f in …; do cat "$f"; done'` 全部读回，按路径放进
+  一次性/短时缓存（`/proc/stat` 只能消费一次 —— CPU 占比靠两次读数相减）
+- `interfaces()`、`cpuFreq()`、`ssFromProc()` 各自在 glob / 列目录之后补一次预取
+- `buildOverview` 里 ports / conns / procs / docker / 检查项 彼此独立，改并发跑
+- `procBySocketInode` 的 `for f in /proc/*/fd/*; readlink` 在 169 个进程的 OpenWrt 上是
+  1600 次 fork，实测 6-8 秒；换成 `ls -l /proc/*/fd/ | awk`（comm 用 awk 内建 `getline` 读）
+  只要 111ms，且 ports 与 conns 共用一份 12 秒缓存
+- 结果：Tailscale 远端首屏 **2.4 秒**（原 32.8），内网 **0.57 秒**，之后走缓存 1ms
 
 ## 跨系统兼容：OpenWrt 24/25 与 macOS（`src/hostplat.go`、`src/svcplat.go`、`src/sysbsd.go`）
 

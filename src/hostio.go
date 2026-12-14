@@ -7,6 +7,7 @@ package main
 // 所以热路径（进程采样、温度区）不逐个文件读，而是合并成一条远端命令。
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -18,10 +19,92 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 )
+
+/* ---------------- 批量预取 ---------------- */
+
+// 远端模式下一次 hostReadFile 就是一跳（内网几毫秒，走穿透 50-200ms）。首页总览要读
+// 十来个 /proc 文件，逐个读就是十几跳；先 cat 一遍全拿回来，后面按路径直接命中。
+//
+// 例外：/proc/stat 只能消费一次 —— CPU 占比要靠两次读数相减，第二次必须真去读，
+// 命中缓存的话差值恒为 0。其它（meminfo/cpuinfo 之类）一轮内读几次都是同一份值。
+var pfMu sync.Mutex
+var pfCache = map[string]pfEntry{}
+
+type pfEntry struct {
+	b   []byte
+	at  time.Time
+	one bool // 只能取一次
+}
+
+const pfLife = 3 * time.Second
+
+func hostPrefetch(paths ...string) {
+	if !srcIsRemote() || len(paths) == 0 {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("for f in")
+	n := 0
+	for _, p := range paths {
+		if srcBlockDev(p) || srcLocalPath(p) {
+			continue
+		}
+		b.WriteString(" '" + strings.ReplaceAll(p, "'", `'\''`) + "'")
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	b.WriteString(`; do printf '@@F %s\n' "$f"; cat "$f" 2>/dev/null; done`)
+	ctx, cancel := contextWithTimeout(5 * time.Second)
+	defer cancel()
+	out, err := hostCommandContext(ctx, "sh", "-c", b.String()).Output()
+	if err != nil && len(out) == 0 {
+		return
+	}
+	now := time.Now()
+	pfMu.Lock()
+	defer pfMu.Unlock()
+	for _, seg := range strings.Split(string(out), "@@F ") {
+		i := strings.IndexByte(seg, '\n')
+		if i <= 0 {
+			continue
+		}
+		p := strings.TrimSpace(seg[:i])
+		if p == "" {
+			continue
+		}
+		pfCache[p] = pfEntry{b: []byte(seg[i+1:]), at: now, one: p == "/proc/stat"}
+	}
+}
+
+func pfTake(p string) ([]byte, bool) {
+	pfMu.Lock()
+	defer pfMu.Unlock()
+	e, ok := pfCache[p]
+	if !ok {
+		return nil, false
+	}
+	if time.Since(e.at) > pfLife {
+		delete(pfCache, p)
+		return nil, false
+	}
+	if e.one {
+		delete(pfCache, p)
+	}
+	return e.b, true
+}
+
+func pfClear() {
+	pfMu.Lock()
+	pfCache = map[string]pfEntry{}
+	pfMu.Unlock()
+}
 
 /* ---------------- 文件 ---------------- */
 
@@ -31,6 +114,9 @@ func srcBlockDev(p string) bool { return strings.HasPrefix(p, "/dev/") }
 func hostReadFile(p string) ([]byte, error) {
 	if !srcIsRemote() || srcLocalPath(p) {
 		return os.ReadFile(p)
+	}
+	if b, ok := pfTake(p); ok {
+		return b, nil
 	}
 	if srcBlockDev(p) {
 		return nil, errors.New("远端模式下不能直接读块设备")
@@ -51,6 +137,9 @@ func hostReadFile(p string) ([]byte, error) {
 func hostOpen(p string) (io.ReadCloser, error) {
 	if !srcIsRemote() || srcLocalPath(p) {
 		return os.Open(p)
+	}
+	if b, ok := pfTake(p); ok {
+		return io.NopCloser(bytes.NewReader(b)), nil
 	}
 	if srcBlockDev(p) {
 		return nil, errors.New("远端模式下不能直接读块设备")

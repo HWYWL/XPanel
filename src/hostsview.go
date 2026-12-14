@@ -59,8 +59,9 @@ type hostCard struct {
 /* ---------------- 连接池 ---------------- */
 
 type pooledConn struct {
-	cli *ssh.Client
-	at  time.Time
+	cli    *ssh.Client
+	at     time.Time
+	target string // 这条连接是连到哪个 用户@地址:端口 的
 }
 
 var connPool = struct {
@@ -68,23 +69,51 @@ var connPool = struct {
 	m  map[string]*pooledConn
 }{m: map[string]*pooledConn{}}
 
-func poolTake(id string) *ssh.Client {
-	connPool.mu.Lock()
-	defer connPool.mu.Unlock()
-	if c := connPool.m[id]; c != nil {
-		c.at = time.Now()
-		return c.cli
-	}
-	return nil
+// 连接池按主机 id 存，但 id 不变、地址变了（改了 IP / 端口 / 账号）时
+// 复用旧连接就会继续读到上一台机器的数据，卡片还显示在线 —— 必须按目标比对。
+func poolTarget(h SshHost) string {
+	return fmt.Sprintf("%s@%s:%d", h.User, h.Host, h.Port)
 }
 
-func poolPut(id string, cli *ssh.Client) {
+func poolTake(id, target string) *ssh.Client {
+	connPool.mu.Lock()
+	c := connPool.m[id]
+	if c == nil {
+		connPool.mu.Unlock()
+		return nil
+	}
+	if target != "" && c.target != target {
+		delete(connPool.m, id)
+		connPool.mu.Unlock()
+		go c.cli.Close()
+		return nil
+	}
+	c.at = time.Now()
+	connPool.mu.Unlock()
+	return c.cli
+}
+
+func poolPut(id, target string, cli *ssh.Client) {
 	connPool.mu.Lock()
 	if old := connPool.m[id]; old != nil && old.cli != cli {
 		go old.cli.Close()
 	}
-	connPool.m[id] = &pooledConn{cli: cli, at: time.Now()}
+	connPool.m[id] = &pooledConn{cli: cli, at: time.Now(), target: target}
 	connPool.mu.Unlock()
+}
+
+// poolDropID 配置改了就主动丢掉这台机器的连接与卡片缓存，别等它自己过期
+func poolDropID(id string) {
+	connPool.mu.Lock()
+	c := connPool.m[id]
+	if c != nil {
+		delete(connPool.m, id)
+	}
+	connPool.mu.Unlock()
+	if c != nil && c.cli != nil {
+		go c.cli.Close()
+	}
+	cardDrop(id)
 }
 
 func poolDrop(id string, cli *ssh.Client) {
@@ -730,8 +759,10 @@ func probeHost(h SshHost) hostCard {
 	cardApplyIdentity(&c, h)
 	t0 := time.Now()
 
-	cli := poolTake(h.ID)
+	target := poolTarget(h)
+	cli := poolTake(h.ID, target)
 	fresh := false
+	tDial := time.Now()
 	if cli == nil {
 		var err error
 		cli, err = sshDialOpt(h, false)
@@ -741,6 +772,8 @@ func probeHost(h SshHost) hostCard {
 		}
 		fresh = true
 	}
+	tRun := time.Now()
+	timingLog("card.dial", tDial)
 	out, err := runScript(cli, hostCardScript, 8*time.Second)
 	if err != nil && !fresh {
 		// 复用的连接可能已经被对端掐了（NAT 超时、重启）：丢掉落重连一次
@@ -758,7 +791,8 @@ func probeHost(h SshHost) hostCard {
 		c.Err = err.Error()
 		return c
 	}
-	poolPut(h.ID, cli)
+	poolPut(h.ID, target, cli)
+	timingLog("card.script", tRun)
 	c.ProbeMS = time.Since(t0).Milliseconds()
 
 	sec := splitSections(out)
@@ -845,6 +879,13 @@ func cardStateFor(id string) *cardState {
 		cardState_[id] = s
 	}
 	return s
+}
+
+// cardDrop 丢掉一台机器的卡片缓存：改了地址/账号之后，旧读数不该再摆出来
+func cardDrop(id string) {
+	cardMu.Lock()
+	delete(cardState_, id)
+	cardMu.Unlock()
 }
 
 func (s *cardState) snapshot() (hostCard, time.Time, bool) {
@@ -947,7 +988,9 @@ func apiHostsOverview(w http.ResponseWriter, r *http.Request) {
 // 提前去连一堆主机只是白开连接。
 func warmHostCards() {
 	go func() {
-		time.Sleep(3 * time.Second)
+		// 卡片是客户端的第一屏，越早连越好：1 秒后开始，用户点开「我的主机」时
+		// 四条 SSH 连接和第一轮读数通常已经就位（弱 CPU 的机器一条脚本要 1-2 秒）
+		time.Sleep(time.Second)
 		if !clientMode {
 			return
 		}

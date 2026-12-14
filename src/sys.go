@@ -682,45 +682,71 @@ var (
 
 func buildOverview() OverviewResp {
 	t0 := time.Now()
+	// 远端模式：先把这一屏要用的小文件一次读回来，省掉十几次往返（内网几毫秒，
+	// 走穿透一跳 50-200ms，十几跳就是一秒以上）
+	hostPrefetch(
+		"/proc/stat", "/proc/meminfo", "/proc/loadavg", "/proc/uptime",
+		"/proc/cpuinfo", "/proc/net/dev",
+		"/proc/sys/kernel/hostname", "/proc/sys/kernel/osrelease", "/proc/version",
+		"/etc/os-release",
+	)
 	cur := readCPUStat()
+	tM := time.Now()
 	cpu := CPULive{Model: cpuModel(), Cores: cpuCores(), Percent: lastSample().CPU, FreqMHz: cpuFreq()}
+	timingLog("ov.basic.model", tM)
 	_ = cur
+	tMem := time.Now()
 	mem := readMemInfo()
+	timingLog("ov.basic.mem", tMem)
+	tIf := time.Now()
 	ifs := interfaces()
-	var rx, tx float64
+	timingLog("ov.basic.net", tIf)
 	var trx, ttx uint64
 	for _, i := range ifs {
-		rx += i.RxRate
-		tx += i.TxRate
 		trx += i.RxBytes
 		ttx += i.TxBytes
 	}
-	_ = rx
-	_ = tx
 	ls := loadAvgSlice()
 	timingLog("ov.basic", t0)
 
+	// 剩下的几块彼此独立，串起来是 4 秒 + 14 秒 + 12 秒 + 1 秒；并发跑就只等最慢的那块。
+	// ports 与 conns 都会扫 /proc/*/fd，socketProcMap 内部有 12 秒缓存，实际只扫一次。
+	var (
+		wg    sync.WaitGroup
+		dk    DockerSummary
+		ports []Port
+		conns []Conn
+		procs []ProcRow
+		chk   CheckupSummary
+		pip   string
+		his   []Sample
+		temp  float64
+		disks []DiskUsage
+	)
 	tD := time.Now()
-	dk := dockerSummary()
-	timingLog("ov.docker", tD)
+	wg.Add(1)
+	go func() { defer wg.Done(); dk = dockerSummary(); timingLog("ov.docker", tD) }()
 	tPo := time.Now()
-	ports := ovPorts.get()
-	timingLog("ov.ports", tPo)
+	wg.Add(1)
+	go func() { defer wg.Done(); ports = ovPorts.get(); timingLog("ov.ports", tPo) }()
 	tCo := time.Now()
-	conns := ovConns.get()
-	timingLog("ov.conns", tCo)
+	wg.Add(1)
+	go func() { defer wg.Done(); conns = ovConns.get(); timingLog("ov.conns", tCo) }()
 	tPr := time.Now()
-	procs := ovProcs.get()
-	timingLog("ov.procs", tPr)
-	tCk := time.Now()
-	chk := checkupSummary()
-	timingLog("ov.checkup", tCk)
-	tPu := time.Now()
-	pip := pubIPCached()
-	timingLog("ov.pubip", tPu)
-	tHi := time.Now()
-	his := history()
-	timingLog("ov.hist", tHi)
+	wg.Add(1)
+	go func() { defer wg.Done(); procs = ovProcs.get(); timingLog("ov.procs", tPr) }()
+	wg.Add(1)
+	go func() { defer wg.Done(); chk = checkupSummary() }()
+	wg.Add(1)
+	go func() { defer wg.Done(); pip = pubIPCached() }()
+	wg.Add(1)
+	go func() { defer wg.Done(); his = history() }()
+	wg.Add(1)
+	go func() { defer wg.Done(); temp = maxTemp() }()
+	wg.Add(1)
+	go func() { defer wg.Done(); disks = diskUsages() }()
+	wg.Wait()
+	timingLog("ov.rest", t0)
 
 	resp := OverviewResp{
 		Host: HostInfo{
@@ -734,9 +760,9 @@ func buildOverview() OverviewResp {
 		CPU:      cpu,
 		Mem:      mem,
 		Load:     ls,
-		Temp:     maxTemp(),
+		Temp:     temp,
 		Net:      NetLive{Rx: lastSample().Rx, Tx: lastSample().Tx, Ifaces: ifs, Total: NetTotal{Rx: trx, Tx: ttx}},
-		Disks:    diskUsages(),
+		Disks:    disks,
 		Procs:    firstProcs(procs, 6),
 		Docker:   dk,
 		Notify:   unreadCount(),
@@ -783,6 +809,7 @@ func loadAvgSlice() []float64 {
 
 func cpuFreq() float64 {
 	paths, _ := hostGlob("/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq")
+	hostPrefetch(paths...) // 8 核就是 8 跳，合成一条
 	var max float64
 	for _, p := range paths {
 		b, err := hostReadFile(p)

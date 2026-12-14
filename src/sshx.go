@@ -199,6 +199,7 @@ func sshHostUpsert(in SshHost) (SshHost, error) {
 		in.Name = in.User + "@" + in.Host
 	}
 
+	dropID := ""
 	sshMu.Lock()
 	defer sshMu.Unlock()
 	if in.ID == localHost.ID {
@@ -229,6 +230,13 @@ func sshHostUpsert(in SshHost) (SshHost, error) {
 			in.CreatedAt = old.CreatedAt
 			in.HostKeyFP = old.HostKeyFP
 			sshHosts[i] = in
+			// 地址 / 端口 / 账号 / 认证方式变了：连接池里那条是连到旧目标的，
+			// 不丢掉的话卡片会继续读上一台机器（还显示在线），指纹也不该沿用
+			if old.Host != in.Host || old.Port != in.Port || old.User != in.User || old.Auth != in.Auth {
+				in.HostKeyFP = ""
+				sshHosts[i] = in
+				dropID = in.ID
+			}
 			break
 		}
 		if !found {
@@ -237,6 +245,9 @@ func sshHostUpsert(in SshHost) (SshHost, error) {
 	}
 	if err := saveSshHostsLocked(); err != nil {
 		return in, err
+	}
+	if dropID != "" {
+		poolDropID(dropID)
 	}
 	return in, nil
 }
