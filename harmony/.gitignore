@@ -11,3 +11,7 @@
 
 # Go 编出来的面板服务 so（30MB+，用 scripts/ohos/build-so.sh 现场生成，不进库）
 /entry/libs/
+
+# DevEco / clangd 每次同步自动生成
+/.clang-tidy
+/.clangd

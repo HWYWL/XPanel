@@ -61,6 +61,32 @@ profile 是华为云端按**包名 +（调试时）设备**签发的。改包名
 打开 `harmony/`（不是仓库根目录），*File → Project Structure → Signing Configs*
 填上面那套材料，连上设备直接 Run。
 
+面板左边那个签名配置列表，读的就是 `build-profile.json5` 的 `signingConfigs` 数组。
+DevEco 的「自动生成签名文件」**只会生成 debug 一份**（调试证书 + 绑设备的 debug
+profile），release 从来不会自动出现——发布签名必须手动加。本机现在是两条：
+
+| 配置名 | 证书 | profile | 对应 product |
+|---|---|---|---|
+| `debug` | `Dev/HelloJsonDev.cer` | `Dev/XPanelDevDebug.p7b`（绑 5 台设备） | `default` |
+| `release` | `Release/HelloJson.cer` | `Release/XPanelRelease.p7b`（不绑设备） | `release` |
+
+两个配置的 `storeFile` 都指向 `F:/OpenHarmony/Key/HelloJson/Dev/HelloJson.p12`：
+三份 p12 是同一个文件（md5 一致），而密文绑死这个绝对路径，换成
+`Key/XPanel/Release/HelloJson.p12` 就会解不开。
+
+打发布包（`buildMode=release` 会走 release 的编译选项，`product` 决定用哪套签名）：
+
+```bash
+DEVECO_SDK_HOME="F:/OpenHarmony/Huawei/DevEco Studio/sdk" \
+  "<DevEco>/tools/hvigor/bin/hvigorw.bat" --mode module \
+  -p product=release -p buildMode=release assembleHap --no-daemon
+# 产物：harmony/entry/build/release/outputs/default/entry-default-signed.hap
+```
+
+打调试包把 `product`/`buildMode` 换回 `default`/`debug`，产物在 `build/default/` 下。
+两套签名用的证书不同，**同一台设备上不能直接 `hdc install -r` 覆盖**
+（设备会按证书指纹比对），要先 `hdc uninstall com.yi.panel` 再装。
+
 `build-profile.json5` 的 `signingConfigs` 里，**密码必须是 DevEco 加密后的密文**
 （形如 `00000022` + 96 位十六进制）。写明文会被 hvigor 直接拒绝：
 
