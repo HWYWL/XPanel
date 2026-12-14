@@ -4,17 +4,17 @@
 CI 里没有鸿蒙 SDK 与签名证书，所以它不进构建矩阵，靠提交进仓库的这份文件分发。
 
 > **分支说明**：`feat/harmony-native` 上鸿蒙改成了**完整客户端** —— 面板本体（Go）编成
-> c-archive 静态链进 `libentry.so`，进程内起服务、Web 组件加载 `127.0.0.1`，不再需要
-> 连另一台机器上的 XPanel。这版 HAP 有 14MB（内含 12MB 的 `libentry.so`），
-> **暂时不进仓库**（二进制太大，等真机验证通过再决定是提交还是让 CI 现场编）。
-> 需要装的话按下面的命令自己编一份。
+> 动态库随 HAP 打进 `libs/arm64-v8a/libxpanel.so`，`libentry.so` 只做 NAPI 桥，
+> 进程内起服务、Web 组件加载 `127.0.0.1`，不再需要连另一台机器上的 XPanel。
+> 这版 HAP 有 13MB 左右（内含 12MB 的 `libxpanel.so`），**暂时不进仓库**
+> （二进制太大），需要装的话按下面的命令自己编一份。
 
 ## 构建
 
 先编原生库，再编 HAP：
 
 ```bash
-# 1. 面板服务 → c-archive（35MB，不进库）
+# 1. 面板服务 → libxpanel.so（22MB，不进库）
 #    NDK 路径不能有空格，Windows 上先建联接：
 #    mklink /J E:\ohosndk "C:\...\sdk\default\openharmony\native"
 OHOS_NDK=E:/ohosndk scripts/ohos/build-so.sh    # 或 make ohos-so
@@ -29,13 +29,34 @@ DEVECO_SDK_HOME="$DEVECO_HOME/sdk" \
 
 产物在 `harmony/entry/build/default/outputs/default/entry-default-unsigned.hap`。
 
+> `build-so.sh` 用的是 `GOOS=android`，不是笔误：linux 的 Go runtime 用
+> initial-exec 重定位访问 `runtime.tls_g`，鸿蒙的 so 是 dlopen 进来的，musl 会拒绝
+> （`initial-exec TLS resolves to dynamic definition`）；android 的 runtime 把
+> `tls_g` 编成普通变量，动态加载才过得去。细节和另外两个坑见
+> `docs/design/flow-platform.md` 的「鸿蒙客户端」一节。
+
 ## 安装
 
-未签名 HAP 不能直接装。两种方式：
+未签名 HAP 不能直接装（`hdc install` 会报 `9568320 no signature file`）。两种方式：
 
 - 用 DevEco Studio 打开 `harmony/`，在 *Project Structure → Signing Configs* 勾选自动签名，
   连上设备后直接 Run；
-- 或命令行构建时带签名配置，产出 `entry-default-signed.hap` 再用 `hdc install` 装机。
+- 或用本机 HoKit 的签名材料在命令行签（`hdc install` 只认已签名的 HAP）：
+
+  ```bash
+  HOOKIT="D:/Program Files/HoKit/resources/assets/tools"
+  PROFILE="$APPDATA/ho-kit/signing/provisions/com.xpanel.app_*.p7b"
+  "$HOOKIT/jre/bin/java.exe" -jar "$HOOKIT/sign/libs/hap-sign-tool.jar" sign-app \
+    -keyAlias hokit -keyPwd hokit9527 -keystorePwd hokit9527 \
+    -signCode 1 -signAlg SHA256withECDSA -mode localSign \
+    -appCertFile "$APPDATA/ho-kit/signing/certs/hokit_debug_*.cer" \
+    -profileFile $PROFILE -keystoreFile "$HOOKIT/sign/store/ho-kit.p12" \
+    -inFile entry-default-unsigned.hap -outFile entry-default-signed.hap
+  hdc install -r entry-default-signed.hap
+  ```
+
+  注意 profile 是**按包名绑设备**的：`com.xpanel.app_*.p7b` 里列了允许调试安装的
+  设备 UDID，换一台设备要先用 HoKit 连一次生成新的 profile。
 
 装好后**打开就是面板**，不需要填任何地址：Go 服务在应用进程里起来，绑 `127.0.0.1`
 的随机端口，Web 组件加载它。数据（认证、设置、主机列表、历史）存在应用沙箱里。
@@ -45,6 +66,21 @@ DEVECO_SDK_HOME="$DEVECO_HOME/sdk" \
 
 如果原生服务在这台设备上起不来（fail 页会显示原因），可以点「连远程面板」，
 填另一台跑着 XPanel 的机器地址，行为退回上一版的壳模式。
+
+## 出问题了看哪里
+
+应用的 stderr 进不了 hilog，所以 `XPStart` 会把日志同时写到
+`<应用沙箱>/files/xpanel.log`。设备没 root 时读不到应用私有目录，可以：
+
+```bash
+# 模块有没有加载起来（最常见的问题）
+hdc shell hilog -x | grep -iE "libentry|libxpanel|export objects"
+# 服务有没有在听
+hdc shell "netstat -tlnp | grep 127.0.0.1"
+```
+
+`export objects of native so is undefined` 基本只有两种原因：`import` 的 so 名写错，
+或者 `napi_init.cpp` 里的 `nm_modname` 跟 so 文件名不一致。
 
 ## 什么时候要重新生成
 

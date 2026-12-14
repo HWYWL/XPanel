@@ -151,11 +151,32 @@ Windows 和 macOS 上「本机」没有可读数据，这是预期行为，不�
 
 ```
 Go 服务（src/，同一份代码）
-  └─ go build -buildmode=c-archive -tags ohos   → libxpanel.a
-       └─ CMake 静态链进 libentry.so（napi_init.cpp 提供 NAPI 接口）
+  └─ go build -buildmode=c-shared -tags ohos   → libxpanel.so（随 HAP 打进 libs/）
+       └─ libentry.so 链接它（napi_init.cpp 提供 NAPI 接口，NEEDED 一条）
             └─ ArkTS: xpanel.start(filesDir) → 端口
                  └─ Web 组件加载 http://127.0.0.1:<port>/
 ```
+
+TLS 是这条路上最大的坑，两次踩中同一个错：
+
+- 一开始编成 `c-archive` 静态链进 `libentry.so`，真机报
+  `Error relocating libentry.so: initial-exec TLS resolves to dynamic definition`。
+- 改成 `c-shared` 也还是同一个错，只是换成了 `libxpanel.so`。
+
+原因是 Go runtime 把 g 指针放在 TLS 变量 `runtime.tls_g` 里，linux/arm64 用
+initial-exec 重定位访问它；鸿蒙的应用 so 是 dlopen 进来的，musl 的 ldso 认为
+「IE 重定位指向动态库里的定义」是非法组合，直接拒绝加载。
+
+解法：**借 `GOOS=android` 的 runtime**。`tls_arm64.h` 里 android 分支定义了
+`TLSG_IS_VARIABLE`，`runtime.tls_g` 于是变成普通全局变量（`.bss`），启动时由
+`runtime/cgo/gcc_android.c` 的 `inittls` 用 pthread key 在 TLS 块里占一个槽位、
+把偏移写进这个变量。so 里没有 TLS 重定位，musl 就放行了。代价有两个，都在
+`scripts/ohos/build-so.sh` 里处理掉了：
+
+- android 构建固定带 `-llog`（鸿蒙没有）→ 现场造一个空壳 `liblog.so`，
+  用 `--as-needed` 链掉，最终 `NEEDED` 只有 `libc.so`；
+- android 的 cgo 版 `net` 跟鸿蒙 sysroot 的 `socklen_t` 对不上（`getnameinfo`
+  参数类型冲突）→ 加 `netgo,osusergo` 走纯 Go 实现（手机上也不需要 libc 的 NSS）。
 
 - 入口在 `src/ohos.go`（`//go:build ohos`）：`XPStart(dataDir)` 把 `clientMode`
   置真、走 `bootCore()` + `buildHandler()`（和桌面进程同一条路，见 `src/boot.go`），
@@ -164,16 +185,25 @@ Go 服务（src/，同一份代码）
 - 手机上「本机」没有 systemd / docker / 磁盘这些，所以 `localOK=false`、
   `platform="harmonyos"`：前端按「控制台」形态处理，打开落在「我的主机」，
   引导去 SSH 连一台真正的 Linux 机器（和 Windows 桌面版同一套降级逻辑）。
-- 编 c-archive 要 musl 的 sysroot，用 NDK 的 clang：`scripts/ohos/build-so.sh`
-  （Windows 上 NDK 路径带空格，Go 传 `CC` 会按空格切参数，先建个无空格的目录联接）。
-  `.a` 有 35MB，不进库，`make ohos-so` 现场生成。
-- HAP 里 `libentry.so` 约 12MB（strip 后），依赖只有 `libace_napi.z.so` /
-  `libc++_shared.so` / `libc.so`。
+- 交叉编译要 musl 的 sysroot，用 NDK 的 clang：`scripts/ohos/build-so.sh`
+  （Windows 上 NDK 路径带空格，Go 传 `CC` 会按空格切参数，先建个无空格的目录联接；
+  另外 clang.exe 不认 `/e/...` 这种 MSYS 路径，脚本里会把 `-L` 的路径转成 `E:/...`）。
+  `.so` 有 22MB，不进库，`make ohos-so` 现场生成到 `harmony/entry/libs/arm64-v8a/`。
+- NAPI 模块名必须跟 so 名对上：框架是 `dlopen("libentry.so")` 之后在已注册的
+  `napi_module` 里找 `nm_modname == "entry"`。写成别的名字，ArkTS 侧只会得到
+  `export objects of native so is undefined`，模块变成 undefined，调用处抛的异常
+  被 `JSON.stringify` 折成一句没头没脑的 `加载本机面板服务失败：0`。
+- HAP 里 `libentry.so` 约 50KB、`libxpanel.so` 约 12MB（strip 后），依赖只有
+  `libace_napi.z.so` / `libc++_shared.so` / `libc.so`。
+- 排查用日志：应用的 stderr 进不了 hilog，所以 `XPStart` 会把标准库日志同时写到
+  `<filesDir>/xpanel.log`（超过 1MB 从头写）。`XPStart` 还包了 recover，
+  Go runtime 万一在 ArkTS 进程里炸了，原因会显示在 fail 页而不是整个应用闪退。
 - 退路：原生服务起不来时 fail 页可以切「连远程面板」，填另一台跑着 XPanel 的机器，
   行为退回上一版的壳模式。
 
-要注意的风险点（真机才验证得了）：Go runtime 在 ArkTS 进程里装信号处理器、建线程，
-个别系统版本可能不认；`/proc` 在手机上是有的，但本机采集本来就被降级掉了，
+真机（MatePad Pro，HarmonyOS 26.0.0）实测：打开直接进面板，服务绑
+`127.0.0.1` 的随机端口（每次启动换一个），数据写在应用沙箱里，杀进程重启后
+主机列表/设置都还在。`/proc` 在手机上是有的，但本机采集本来就被降级掉了，
 不依赖它。
 
 ## 局域网访问（`src/lanaccess.go`）

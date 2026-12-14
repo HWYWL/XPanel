@@ -1,5 +1,5 @@
 {
-  "name": "libxpanel.so",
+  "name": "libentry.so",
   "types": "./index.d.ts",
   "version": "1.0.0",
   "description": "XPanel 面板服务（Go）的 NAPI 桥"

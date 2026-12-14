@@ -9,5 +9,5 @@
 /local.properties
 /.idea/
 
-# Go 编出来的 c-archive（35MB，用 scripts/ohos/build-so.sh 现场生成，不进库）
-/entry/src/main/cpp/prebuilt/
+# Go 编出来的面板服务 so（30MB+，用 scripts/ohos/build-so.sh 现场生成，不进库）
+/entry/libs/

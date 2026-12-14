@@ -9,11 +9,16 @@ set(NATIVERENDER_ROOT_PATH ${CMAKE_CURRENT_SOURCE_DIR})
 include_directories(${NATIVERENDER_ROOT_PATH})
 include_directories(${NATIVERENDER_ROOT_PATH}/include)
 
-# 面板本体是 Go 写的，编成 c-archive 后在这里静态链进来（scripts/ohos/build-so.sh 生成）。
-# 它是静态库，顺序无所谓，但必须带 -lpthread：Go 的 runtime 要建线程。
-add_library(xpango STATIC IMPORTED)
+# 面板本体是 Go 写的，编成动态库后随 HAP 装进应用的 libs 目录（scripts/ohos/build-so.sh
+# 生成 entry/libs/<abi>/libxpanel.so）。这里只做链接：libentry.so 会记一条 NEEDED，
+# 运行时由系统的 ldso 从同一个 libs 目录加载。
+#
+# 为什么不用 c-archive 静态链进来：Go runtime 在 c-archive 里用 initial-exec 访问 TLS，
+# 而鸿蒙的应用 so 是 dlopen 的，musl 会拒绝「initial-exec TLS resolves to dynamic
+# definition」，模块整个加载不起来。c-shared 用 global-dynamic，没有这个问题。
+add_library(xpango SHARED IMPORTED)
 set_target_properties(xpango PROPERTIES
-    IMPORTED_LOCATION ${NATIVERENDER_ROOT_PATH}/prebuilt/${OHOS_ARCH}/libxpanel.a)
+    IMPORTED_LOCATION ${NATIVERENDER_ROOT_PATH}/../../../libs/${OHOS_ARCH}/libxpanel.so)
 
 add_library(entry SHARED napi_init.cpp)
 

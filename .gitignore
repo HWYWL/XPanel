@@ -27,3 +27,6 @@ vendor/
 /harmony/**/oh_modules/
 /harmony/**/.preview/
 /harmony/**/oh-package-lock.json5
+
+# 鸿蒙构建用的 liblog 桩（脚本自己生成）
+/.cache/

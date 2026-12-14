@@ -97,7 +97,10 @@ napi_module g_module = {
     .nm_flags = 0,
     .nm_filename = nullptr,
     .nm_register_func = Init,
-    .nm_modname = "xpanel",
+    // 模块名必须和产物 so 的文件名对上：框架是 dlopen("libentry.so") 之后在已注册的
+    // napi_module 里找 nm_modname == "entry" 的那个。写成 "xpanel" 会让 ArkTS 侧
+    // import 时报「export objects of native so is undefined」，整个模块变成 undefined。
+    .nm_modname = "entry",
     .nm_priv = nullptr,
     .reserved = {0},
 };

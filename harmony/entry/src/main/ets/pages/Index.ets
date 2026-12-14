@@ -1,6 +1,6 @@
 import { webview } from '@kit.ArkWeb';
 import { common } from '@kit.AbilityKit';
-import xpanel from 'libxpanel.so';
+import xpanel from 'libentry.so';
 
 /* XPanel 的鸿蒙客户端 —— 完整客户端，不是壳。
 

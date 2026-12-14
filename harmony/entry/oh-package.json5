@@ -4,6 +4,6 @@
   "modelVersion": "5.0.2",
   "description": "XPanel entry module",
   "dependencies": {
-    "libxpanel.so": "file:./src/main/cpp/types/libxpanel"
+    "libentry.so": "file:./src/main/cpp/types/libentry"
   }
 }
