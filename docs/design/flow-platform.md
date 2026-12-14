@@ -154,3 +154,25 @@ Windows 的矩阵调 `scripts/package-windows.sh` + `packaging/windows/xpanel.ns
 鸿蒙 HAP 依赖 DevEco SDK 与签名证书，CI 里编不了，改为把本机构建好的
 `harmony/release/xpanel-harmony-unsigned.hap` 提交进仓库、由 CI 挂到 Release；
 换壳代码时才需要重打，刷新步骤见 `harmony/release/README.md`。
+
+## Docker 镜像更新检查（`src/dkupd.go`）
+
+以前用 `docker manifest inspect` 直接问 Docker Hub，国内网络下几乎全是「连不上」，
+于是每次检查都显示「0 个能连上仓库」。现在的判断顺序：
+
+1. **先看本地**：`docker image inspect` 的 `RepoDigests`。没有 RepoDigest 的镜像是本地
+   `docker build` 出来的（或远端仓库已经没了），标「本地」，**不计入失败**。
+2. **再问 registry v2**：`GET /v2/<repo>/manifests/<tag>`，带上四种清单的 Accept。
+   候选源按顺序是：启用的加速源（按设置里测过的延迟升序）+ `daemon.json` 的
+   `registry-mirrors`（去重，标「daemon.json」）+ 原仓库。加速源只代理 Docker Hub，
+   `ghcr.io` / `mcr.azure.cn` 这类直接问原仓库。
+   - Docker Hub 与部分镜像站要 Bearer token：读到 `WWW-Authenticate` 后走一次匿名
+     token 流程再重试，否则永远 401。
+   - 一轮检查里某个源连续失败两次就跳过它，不让后面每张镜像都陪它等超时。
+   - 用镜像站前缀拉下来的镜像（`docker.m.daocloud.io/foo/bar`）会归回 Docker Hub 再查。
+3. **比对**：`Docker-Content-Digest` 与本地 digest 相同即「最新」；不同则看是不是多架构
+   索引——索引里本机平台（os/arch）那一条等于本地 digest 也算「最新」，避免 arm64 机器
+   把「索引 digest ≠ 平台 digest」误判成有更新。
+
+每行一个镜像，右侧是状态标签：最新 / 有更新 / 本地 / 连不上 / 需登录；
+悬停显示原因、用的哪个源、花了多少毫秒。

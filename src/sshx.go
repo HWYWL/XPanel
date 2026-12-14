@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -112,6 +113,28 @@ func loadSshHosts() {
 	if name, e := os.Hostname(); e == nil && name != "" {
 		localHost.Host = name
 	}
+	// 本机终端是面板进程自己开的 shell，身份就是这个进程的账号 ——
+	// 面板不一定以 root 跑（Windows 客户端更是 Administrator），别在卡片上硬写 root
+	localHost.User = currentOSUser()
+}
+
+// currentOSUser 当前进程的账号名；Windows 的 user.Current 会带机器名前缀，去掉
+func currentOSUser() string {
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		name := u.Username
+		if i := strings.LastIndexAny(name, `\/`); i >= 0 {
+			name = name[i+1:]
+		}
+		if name != "" {
+			return name
+		}
+	}
+	for _, k := range []string{"USER", "USERNAME", "LOGNAME"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return "root"
 }
 
 func saveSshHostsLocked() error {

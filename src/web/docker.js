@@ -268,6 +268,35 @@ function dkOverview(st) {
     </div>`).join('');
 
   const upd = d.updates || {};
+  // 更新检查结果：每行一个镜像，右侧是状态标签，悬停看原因与用的哪个源
+  const updTag = {
+    latest: ['ok', '最新'], update: ['warn', '有更新'],
+    local: ['plain', '本地'], unreachable: ['bad', '连不上'], auth: ['blue', '需登录'],
+  };
+  const updRows = (upd.detail || []).map((it) => {
+    const [cls, txt] = updTag[it.status] || ['plain', it.status || '未知'];
+    const tip = [it.note, it.source ? '源：' + it.source : '', it.ms ? it.ms + ' ms' : '']
+      .filter(Boolean).join(' · ');
+    return `<div class="dkm-upd-row" title="${esc(tip)}">
+      <span class="dkm-upd-ref mono">${esc(it.ref)}</span>
+      ${it.source ? `<span class="dkm-upd-src">${esc(it.source)}</span>` : ''}
+      <span class="dkm-state ${cls}"><i></i>${txt}</span>
+    </div>`;
+  }).join('');
+  const updSum = [
+    upd.update ? `${upd.update} 个有更新` : '',
+    upd.latest ? `${upd.latest} 个最新` : '',
+    upd.local ? `${upd.local} 个本地` : '',
+    upd.unreachable ? `${upd.unreachable} 个连不上` : '',
+    upd.auth ? `${upd.auth} 个需登录` : '',
+  ].filter(Boolean).join(' · ');
+  const updHtml = updRows ? `<div class="dkm-sec">
+      <div class="dkm-sec-h">
+        <div class="dkm-sec-t">${ico('down', 14)}镜像更新</div>
+        <div class="dkm-sec-sub">${esc(updSum)} · ${esc(upd.checked_at || '')} 检查</div>
+      </div>
+      <div class="dkm-upd-list">${updRows}</div>
+    </div>` : '';
   const ops = (d.ops || []).slice(0, 5);
   const opsHtml = ops.length ? ops.map((o) => `
     <div class="dkm-op-row">
@@ -316,9 +345,10 @@ function dkOverview(st) {
           <button class="btn btn-sm btn-primary" data-act="dk-check-update">全部镜像更新</button>
           <button class="btn btn-sm" data-act="dk-tab" data-tab="settings">管理加速源</button>
         </div>
-        <div class="dkm-note">检查过 ${esc(upd.checked_at || '还没有检查')}；只有拉过 latest 或固定 tag 的镜像能判断有没有新版本。</div>
+        <div class="dkm-note">检查过 ${esc(upd.checked_at || '还没有检查')}；先看本地 RepoDigests，没有远端仓库的算「本地」，不计失败。只有拉过 tag 的镜像能判断有没有新版本。</div>
       </div>
     </div>
+    ${updHtml}
     <div class="dkm-grid2">
       <div class="dkm-sec">
         <div class="dkm-sec-h">
@@ -1114,7 +1144,15 @@ document.addEventListener('click', async (e) => {
     toast('正在检查镜像更新…');
     try {
       const d = await api('/api/docker/updates/check', { method: 'POST', body: '{}' });
-      toast(`检查完成：${d.checked} 个镜像，${d.reachable} 个能连上仓库`);
+      const parts = [
+        d.update ? `${d.update} 个有更新` : '',
+        d.latest ? `${d.latest} 个最新` : '',
+        d.local ? `${d.local} 个本地` : '',
+        d.unreachable ? `${d.unreachable} 个连不上` : '',
+        d.auth ? `${d.auth} 个需登录` : '',
+      ].filter(Boolean);
+      toast(`检查完成：${parts.join('，') || '没有可比的镜像'}`, 5200);
+      await dkLoad(false);
     } catch (err) { toast('检查失败：' + err.message); }
     el.disabled = false;
     return;

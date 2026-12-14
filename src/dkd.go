@@ -1941,72 +1941,13 @@ func dkUpdateState() map[string]any {
 	return out
 }
 
-// apiDkUpdatesCheck 对比本地镜像 digest 与远端 manifest（只对公开镜像有效，失败算未知）
+// apiDkUpdatesCheck 查一遍所有镜像的更新情况（实现见 dkupd.go）
 func apiDkUpdatesCheck(w http.ResponseWriter, r *http.Request) {
 	if !dockerAvailable() {
 		fail(w, errString("Docker 不可用"))
 		return
 	}
-	imgs := dkImages()
-	type res struct {
-		Ref     string `json:"ref"`
-		Has     bool   `json:"has"`
-		Local   string `json:"local"`
-		Remote  string `json:"remote"`
-		Unknown bool   `json:"unknown"`
-		Err     string `json:"err"`
-	}
-	var out []res
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan bool, 4)
-	for _, im := range imgs {
-		if im.Dangling || im.Repo == "<none>" {
-			continue
-		}
-		wg.Add(1)
-		go func(im DkImg) {
-			defer wg.Done()
-			sem <- true
-			defer func() { <-sem }()
-			ref := im.Repo + ":" + im.Tag
-			ctx, cancel := contextWithTimeout(12 * time.Second)
-			localOut, _ := hostCommandContext(ctx, "docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", ref).Output()
-			cancel()
-			ctx2, cancel2 := contextWithTimeout(12 * time.Second)
-			manOut, err := hostCommandContext(ctx2, "docker", "manifest", "inspect", ref).Output()
-			cancel2()
-			item := res{Ref: ref, Local: strings.TrimSpace(string(localOut))}
-			if err != nil || len(manOut) == 0 {
-				item.Unknown = true
-				item.Err = "无法读取远端清单（私有仓库或网络不通）"
-				mu.Lock()
-				out = append(out, item)
-				mu.Unlock()
-				return
-			}
-			// 本地 RepoDigest 形如 repo@sha256:xxx，与 manifest 的 config.digest 不同层，
-			// 这里只做「远端能否拉到 manifest」的可用性检查，digest 比对留给后续版本
-			item.Remote = "ok"
-			mu.Lock()
-			out = append(out, item)
-			mu.Unlock()
-		}(im)
-	}
-	wg.Wait()
-	known := 0
-	for _, i := range out {
-		if !i.Unknown {
-			known++
-		}
-	}
-	dkUpdMu.Lock()
-	dkUpdVal = map[string]any{
-		"count": 0, "checked_at": time.Now().Format("15:04"), "auto": getDkSet().AutoUpdate,
-		"auto_count": len(getDkSet().AutoCtrs), "detail": out, "reachable": known,
-	}
-	dkUpdMu.Unlock()
-	ok(w, map[string]any{"checked": len(out), "reachable": known, "detail": out})
+	ok(w, dkUpdatesCheckAll())
 }
 
 // ---------------- 操作记录 / 设置 / 加速源 ----------------

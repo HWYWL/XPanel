@@ -3908,6 +3908,25 @@ body.sheet-on { overflow: hidden; }
 .dkm-state.bad i { background: var(--danger); }
 .dkm-state.bad { color: var(--danger); }
 .dkm-state.plain i { background: var(--border-strong); }
+.dkm-state.blue i { background: var(--brand); }
+.dkm-state.blue { color: var(--brand); }
+
+/* 镜像更新结果：一行一个镜像，状态靠右 */
+.dkm-upd-list { display: flex; flex-direction: column; gap: 1px; max-height: 280px; overflow-y: auto; }
+.dkm-upd-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 8px; border-radius: 7px; font-size: 12.5px;
+}
+.dkm-upd-row:hover { background: var(--surface); }
+.dkm-upd-ref {
+  flex: 1; min-width: 0; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dkm-upd-src {
+  flex: 0 0 auto; max-width: 150px; font-size: 11px; color: var(--text-4);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dkm-upd-row .dkm-state { flex: 0 0 auto; }
 .dkm-ctr-cpu { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
 .dkm-cpu-l { display: flex; align-items: center; gap: 6px; color: var(--text-3); }
 .dkm-cpu-l b { font-weight: 500; color: var(--text); font-family: var(--mono); font-size: 11px; }
