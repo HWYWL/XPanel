@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.xpanel.app",
     "vendor": "xpanel",
-    "versionCode": 1000000,
-    "versionName": "1.0.0",
+    "versionCode": 1002001,
+    "versionName": "1.2.1",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
