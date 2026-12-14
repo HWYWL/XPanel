@@ -261,6 +261,8 @@ func resetSamplesForSource() {
 			c.reset()
 		}
 	}
+	hostPlatReset() // 上一台是 OpenWrt、这一台是 macOS 的话，判定不能沿用
+
 	procDumpCache.mu.Lock()
 	procDumpCache.data, procDumpCache.at, procDumpCache.gen = nil, time.Time{}, 0
 	procDumpCache.mu.Unlock()

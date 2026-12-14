@@ -105,8 +105,13 @@ function svcDraw() {
     stats.innerHTML = `
       ${statCard('进程总数', String(d.total || 0), '个', 'CPU ' + (d.cpu || 0).toFixed(1) + '%', 'activity')}
       ${statCard('内存', (d.mem.percent || 0).toFixed(1), '%', fmtBytes(d.mem.used) + ' / ' + fmtBytes(d.mem.total), 'memory')}
-      ${statCard('系统服务', String(d.running || 0), '个运行', '共 ' + (d.units || 0) + ' 个服务单元', 'layers')}
-      ${statCard('失败服务', String((d.failed || []).length), '个', (d.failed || [])[0] || 'systemd 状态正常', 'alert')}`;
+      ${statCard(d.unit_kind && d.unit_kind !== 'systemd' ? '开机自启' : '系统服务',
+        String(d.running || 0), '个运行',
+        d.unit_kind === 'launchd' && !(d.running || 0)
+          ? '共 ' + (d.units || 0) + ' 项 · 运行状态要 root 才看得全'
+          : '共 ' + (d.units || 0) + ' 个服务单元', 'layers')}
+      ${statCard('失败服务', String((d.failed || []).length), '个',
+        (d.failed || [])[0] || (d.unit_kind && d.unit_kind !== 'systemd' ? '没有失败的单元' : 'systemd 状态正常'), 'alert')}`;
   }
   svcPaint();
 }
@@ -291,11 +296,14 @@ function svcAutoHtml() {
             <b class="auto-name">${esc(a.name)}</b>
             ${a.advice === 'disable' ? '<span class="chip warn">建议禁用</span>' : ''}
             <span class="chip plain">${a.type === 'docker' ? '容器' : '服务'}</span>
-            ${a.state === 'failed' ? '<span class="chip danger">启动失败</span>' : a.state === 'active' || a.state === 'running' ? '' : a.state ? '<span class="chip plain">未运行</span>' : ''}
+            ${a.state === 'failed' ? '<span class="chip danger">启动失败</span>'
+              : a.state === 'active' || a.state === 'running' ? ''
+              : a.state === 'unknown' ? '<span class="chip plain" title="当前账号看不到它的运行状态（系统级守护项要 root）">状态未知</span>'
+              : a.state ? '<span class="chip plain">未运行</span>' : ''}
             <span class="auto-desc" title="${esc(a.what || '')}">${esc(a.what || '')}</span>
           </div>
         </div>
-        ${a.type === 'systemd' ? `<div class="auto-acts">
+        ${a.type !== 'docker' ? `<div class="auto-acts">
           <button class="svc-ico" title="启动" data-act="svc-unit" data-op="start" data-name="${esc(a.name)}">${ico('play', 12)}</button>
           <button class="svc-ico" title="重启" data-act="svc-unit" data-op="restart" data-name="${esc(a.name)}">${ico('restart', 12)}</button>
           <button class="svc-ico stop" title="停止" data-act="svc-unit" data-op="stop" data-name="${esc(a.name)}">${ico('stop', 12)}</button>

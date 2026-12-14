@@ -1110,7 +1110,9 @@ func dkImagesRaw() []DkImg {
 	if !dockerAvailable() {
 		return nil
 	}
-	out, err := dkExec("images", "--format", "{{json .}}")
+	// 必须带 --digests：不带的话 JSON 里的 Digest 恒为 <none>，
+	// 于是「本地构建」和「从仓库拉的」在界面上分不出来
+	out, err := dkExec("images", "--digests", "--format", "{{json .}}")
 	if err != nil {
 		return nil
 	}
@@ -1169,7 +1171,9 @@ func apiDkImages(w http.ResponseWriter, r *http.Request) {
 			dangling++
 		}
 	}
-	ok(w, map[string]any{"images": imgs, "total_bytes": total, "dangling": dangling, "count": len(imgs)})
+	// 顺带把上次更新检查的缓存塞进来：镜像页每一行要挂「有更新 / 本地」标签，
+	// 少一次往返请求。缓存过期由前端决定要不要再触发一轮后台检查。
+	ok(w, map[string]any{"images": imgs, "total_bytes": total, "dangling": dangling, "count": len(imgs), "updates": dkUpdateState()})
 }
 
 func apiDkImageAction(w http.ResponseWriter, r *http.Request) {
@@ -1938,16 +1942,31 @@ func dkUpdateState() map[string]any {
 	set := getDkSet()
 	out["auto"] = set.AutoUpdate
 	out["auto_count"] = len(set.AutoCtrs)
+	out["busy"] = dkUpdBusy
 	return out
 }
 
-// apiDkUpdatesCheck 查一遍所有镜像的更新情况（实现见 dkupd.go）
+// apiDkUpdatesCheck 查一遍所有镜像的更新情况（实现见 dkupd.go）。
+// ?async=1 只把任务丢到后台，立刻返回，前端随后轮询 /api/docker/updates/state。
 func apiDkUpdatesCheck(w http.ResponseWriter, r *http.Request) {
 	if !dockerAvailable() {
 		fail(w, errString("Docker 不可用"))
 		return
 	}
-	ok(w, dkUpdatesCheckAll())
+	if r.URL.Query().Get("async") == "1" {
+		ok(w, map[string]any{"started": dkUpdStartAsync(), "busy": dkUpdRunning()})
+		return
+	}
+	if res := dkUpdRunSync(); res != nil {
+		ok(w, res)
+		return
+	}
+	ok(w, map[string]any{"started": false, "busy": true})
+}
+
+// apiDkUpdatesState 只读缓存，不联网：镜像列表靠它给每行挂状态标签
+func apiDkUpdatesState(w http.ResponseWriter, r *http.Request) {
+	ok(w, dkUpdateState())
 }
 
 // ---------------- 操作记录 / 设置 / 加速源 ----------------

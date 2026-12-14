@@ -74,6 +74,9 @@ var svcHZ = func() float64 {
 var svcUptimeAt float64
 
 func svcUptime() float64 {
+	if hostPlatGet().isMac() {
+		return bsdUptime()
+	}
 	b, err := hostReadFile("/proc/uptime")
 	if err != nil {
 		return 0
@@ -178,7 +181,7 @@ func svcIORates(pid int) (r, w float64) {
 func svcPortsByPID() (map[int][]int, map[int][]int) {
 	all := map[int][]int{}
 	pub := map[int][]int{}
-	out, err := runCmd("ss", "-tulnpH")
+	out, err := ssRun("-tulnpH")
 	if err != nil && out == "" {
 		return all, pub
 	}
@@ -343,6 +346,13 @@ func svcIsImportant(name string) bool {
 }
 
 func svcAutoListBuild() []SvcAuto {
+	// OpenWrt 用 procd、macOS 用 launchd：没有 systemctl 就别去问它，
+	// 否则这两个系统上「开机自启」永远是空列表
+	if hostPlatGet().Init != "systemd" {
+		out := svcAutoPlat()
+		out = append(out, svcDockerAuto()...)
+		return out
+	}
 	descs := map[string]string{}
 	active := map[string]string{}
 	for _, u := range systemdUnits() {
@@ -451,16 +461,29 @@ func apiServices(w http.ResponseWriter, r *http.Request) {
 	tU := time.Now()
 	units := systemdUnits()
 	timingLog("svc.units", tU)
+	mem := readMemInfo()
+	tA := time.Now()
+	auto := svcAutoGet()
+	timingLog("svc.auto", tA)
+	// OpenWrt/macOS 没有 systemd unit，KPI 不能拿 units 算，否则永远显示「0 个运行」
+	unitTotal := len(units)
 	running := 0
 	for _, u := range units {
 		if u.Active == "active" {
 			running++
 		}
 	}
-	mem := readMemInfo()
-	tA := time.Now()
-	auto := svcAutoGet()
-	timingLog("svc.auto", tA)
+	if unitTotal == 0 && hostPlatGet().Init != "systemd" {
+		for _, a := range auto {
+			if a.Kind != "sys" {
+				continue
+			}
+			unitTotal++
+			if a.State == "running" || a.State == "active" {
+				running++
+			}
+		}
+	}
 	// 页签：全部 / 系统服务 / 容器
 	tabs := []map[string]any{
 		{"k": "all", "t": "全部", "n": len(auto)},
@@ -479,7 +502,8 @@ func apiServices(w http.ResponseWriter, r *http.Request) {
 		"total":      total,
 		"cpu":        cpuPct,
 		"mem":        mem,
-		"units":      len(units),
+		"units":      unitTotal,
+		"unit_kind":  hostPlatGet().Init, // systemd / procd / launchd：前端据此改措辞
 		"running":    running,
 		"failed":     failedServices(),
 		"attention":  attn,
@@ -528,9 +552,8 @@ func apiSvcAct(w http.ResponseWriter, r *http.Request) {
 			fail(w, errString("这是关键服务，停止后可能失联，不允许在此操作"))
 			return
 		}
-		out, err := runCmd("systemctl", req.Action, req.Name)
-		if err != nil {
-			fail(w, errString(strings.TrimSpace(out)+" "+err.Error()))
+		if err := svcDoAction(req.Action, req.Name); err != nil {
+			fail(w, errString(err.Error()))
 			return
 		}
 		svcAutoInvalidate()
@@ -557,16 +580,9 @@ func apiSvcAct(w http.ResponseWriter, r *http.Request) {
 				fail(w, errString(strings.TrimSpace(string(out))+" "+err.Error()))
 				return
 			}
-		} else {
-			act := "disable"
-			if req.Enabled {
-				act = "enable"
-			}
-			out, err := runCmd("systemctl", act, req.Name)
-			if err != nil {
-				fail(w, errString(strings.TrimSpace(out)+" "+err.Error()))
-				return
-			}
+		} else if err := svcDoToggle(req.Name, req.Enabled); err != nil {
+			fail(w, errString(err.Error()))
+			return
 		}
 		svcAutoInvalidate()
 		ok(w, map[string]any{"msg": "已保存"})

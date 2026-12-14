@@ -131,6 +131,9 @@ func lastSample() Sample {
 }
 
 func readCPUStat() cpuStat {
+	if hostPlatGet().isMac() {
+		return bsdCPUStat() // macOS 没有 /proc/stat，读 kern.cp_time
+	}
 	b, err := hostReadFile("/proc/stat")
 	if err != nil {
 		return cpuStat{}
@@ -196,6 +199,9 @@ type MemInfo struct {
 }
 
 func readMemInfo() MemInfo {
+	if hostPlatGet().isMac() {
+		return bsdMemInfo()
+	}
 	var m MemInfo
 	f, err := hostOpen("/proc/meminfo")
 	if err != nil {
@@ -231,6 +237,18 @@ func readMemInfo() MemInfo {
 }
 
 func loadAvg1() float64 {
+	if hostPlatGet().isMac() {
+		// vm.loadavg 是 "{ 1.23 1.00 0.90 }"
+		if out, err := runCmd("sysctl", "-n", "vm.loadavg"); err == nil {
+			f := strings.Fields(strings.Trim(out, "{} "))
+			if len(f) > 0 {
+				if v, e := strconv.ParseFloat(f[0], 64); e == nil {
+					return round2(v)
+				}
+			}
+		}
+		return 0
+	}
 	b, err := hostReadFile("/proc/loadavg")
 	if err != nil {
 		return 0
@@ -331,6 +349,9 @@ func kernelRelease() string {
 }
 
 func cpuModel() string {
+	if hostPlatGet().isMac() {
+		return bsdCPUModel()
+	}
 	b, err := hostReadFile("/proc/cpuinfo")
 	if err != nil {
 		return "—"
@@ -352,6 +373,9 @@ func cpuModel() string {
 }
 
 func cpuCores() int {
+	if hostPlatGet().isMac() {
+		return bsdCores()
+	}
 	b, err := hostReadFile("/proc/cpuinfo")
 	if err != nil {
 		return 0
@@ -398,6 +422,9 @@ func procRates() (map[int]float64, bool) {
 // topProcs 算进程 CPU 占比（近似 top 口径）：正常情况下直接用采样器那一帧，
 // 采样器还没跑起来时才退化成自己取一个短窗口。
 func topProcs(limit int) []ProcRow {
+	if hostPlatGet().isMac() {
+		return bsdProcs(limit) // ps 一把梭，Mac 上没有 /proc 可读
+	}
 	rates, okRate := procRates()
 	if !okRate {
 		total1 := readCPUStat().total
@@ -726,6 +753,21 @@ func buildOverview() OverviewResp {
 }
 
 func loadAvgSlice() []float64 {
+	if hostPlatGet().isMac() {
+		// macOS 的 vm.loadavg 是 "{ 1.23 1.00 0.90 }"，三个值一次拿全
+		if out, err := runCmd("sysctl", "-n", "vm.loadavg"); err == nil {
+			f := strings.Fields(strings.Trim(out, "{} "))
+			res := make([]float64, 0, 3)
+			for i := 0; i < 3 && i < len(f); i++ {
+				v, _ := strconv.ParseFloat(f[i], 64)
+				res = append(res, round2(v))
+			}
+			if len(res) == 3 {
+				return res
+			}
+		}
+		return []float64{0, 0, 0}
+	}
 	b, err := hostReadFile("/proc/loadavg")
 	if err != nil {
 		return []float64{0, 0, 0}

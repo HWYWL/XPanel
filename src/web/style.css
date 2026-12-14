@@ -3899,6 +3899,11 @@ body.sheet-on { overflow: hidden; }
 .dkm-tag.ok { background: var(--success-weak); color: var(--success-ink); }
 .dkm-tag.bad { background: var(--danger-weak); color: var(--danger-ink); }
 .dkm-tag.blue { background: var(--brand-weak); color: var(--brand); }
+.dkm-tag.warn { background: var(--warn-weak); color: var(--warn-ink); }
+.dkm-updline {
+  display: flex; align-items: center; gap: 6px;
+  padding: 0 2px 8px; font-size: 11.5px; color: var(--text-3);
+}
 .dkm-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-2); }
 .dkm-state i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
 .dkm-state.ok i { background: var(--success); }

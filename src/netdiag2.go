@@ -1382,7 +1382,7 @@ func ndPortCheck(w http.ResponseWriter, host, port, proto string) {
 	}
 	// 本地地址顺带看监听进程
 	if isLocalIP(host) {
-		if out, err := runCmd("ss", "-lntpH"); err == nil {
+		if out, err := ssRun("-lntpH"); err == nil {
 			for _, line := range strings.Split(out, "\n") {
 				if strings.Contains(line, ":"+port+" ") || strings.Contains(line, ":"+port+"\t") {
 					lines = append(lines, "本机监听："+strings.TrimSpace(line))

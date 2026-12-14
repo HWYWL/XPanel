@@ -176,3 +176,64 @@ Windows 的矩阵调 `scripts/package-windows.sh` + `packaging/windows/xpanel.ns
 
 每行一个镜像，右侧是状态标签：最新 / 有更新 / 本地 / 连不上 / 需登录；
 悬停显示原因、用的哪个源、花了多少毫秒。
+
+## 跨系统兼容：OpenWrt 24/25 与 macOS（`src/hostplat.go`、`src/svcplat.go`、`src/sysbsd.go`）
+
+面板原来处处假设「Linux + systemd + iproute2 + /proc」。这套假设在两种目标机上直接失效：
+
+| | 普通 Linux | OpenWrt 24/25 | macOS |
+|---|---|---|---|
+| init | systemd | **procd**（没有 systemctl） | **launchd** |
+| 端口/连接 | `ss` | busybox **没有 ss** | **没有 ss**（只有 netstat） |
+| 系统读数 | `/proc/*` | `/proc/*` 齐全 | **没有 /proc** |
+| 防火墙 | iptables / nft | fw4（nft） | **pf** |
+| 数据目录 | `/var/lib/xpanel` | `/var` 是 tmpfs，**重启就丢** | 要 root 才能写 `/var/lib` |
+
+### 判定（`hostPlatDetect`）
+
+- `OS`：先看 `/etc/os-release` 的 `ID`（`openwrt` / `immortalwrt` / `istoreos` / `qwrt` → openwrt），
+  没有 os-release 才问 `uname -s`（Darwin → macos）
+- `Init`：读 `/proc/1/comm`（`systemd` / `procd`），macOS 直接是 launchd
+- 结果缓存 30 秒，切主机时清掉
+
+### 同一个功能的三套实现
+
+- **`ss`**：有就用真的；没有 `/proc` 的（macOS）把 `netstat -an -p tcp|udp` 翻译成 ss 格式；
+  其余（OpenWrt）直接读 `/proc/net/{tcp,tcp6,udp,udp6}`，需要进程名时用一条 shell 脚本扫
+  `/proc/<pid>/fd` 的 `socket:[inode]`。地址是小端十六进制，要按 32 位字倒序还原；
+  UDP 的 `07` 状态就是「在等包」，等同监听。所有解析器一行没改。
+- **服务**：procd 走 `/etc/init.d/<name> enabled|start|stop|enable|disable`，
+  运行状态问 `ubus call service list`（有实例 running 且有 pid 才算在跑）；
+  launchd 走 `launchctl list` + `load -w` / `unload -w`。非 root 看不到系统级守护项时
+  状态标「状态未知」，不谎报「已停止」。
+- **读数**：`kern.cp_time`（macOS 没有）→ 用 `ps -A -o pcpu=` 求和除核数，造一条单调递增的
+  伪累计序列供两次采样做差；内存 `hw.memsize` + `vm_stat`（free+inactive+speculative+purgeable）；
+  负载 `vm.loadavg`；进程 `ps -axo`；开机时长 `kern.boottime`（注意 `usec = ` 里也含 `sec = `，
+  sed 必须锚定行首的 `{ sec = `）。
+- **防火墙**：macOS 先试 `pfctl -s rules`；OpenWrt 的 fw4 本来就是 nftables，原有分支即可。
+- **主机卡片脚本**：按 `uname -s` 分叉，macOS 那半段用 sysctl/vm_stat/netstat 填出与 `/proc`
+  完全相同的段落格式（`@@CPU1` / `@@NET1` / `@@MEM` …），解析侧一行不用改。
+
+### 数据目录
+
+- Windows：`%LOCALAPPDATA%\XPanel`
+- macOS：`~/Library/Application Support/XPanel`（老的 `~/.xpanel` 有数据就沿用）
+- OpenWrt（有 `/etc/openwrt_release`）：`/etc/xpanel` —— `/var` 是 tmpfs，装那儿等于每次开机重填
+- 其余：`/var/lib/xpanel`，建不了就退 `~/.xpanel`
+
+### 已知拿不到的
+
+- macOS 上「哪个进程占着这个端口」需要 lsof + root，普通账号下端口列表的进程名为空
+- macOS 的 `ss -i` 那种单连接字节数没有对应来源，流量排行会显示为空
+- 这些地方宁可不显示，也不编数字
+
+## 镜像列表的状态标签
+
+镜像页每一行都会挂一个标签，数据来源是「上次更新检查」的缓存（`updates.detail`，按 `ref` 对上）：
+
+- 有检查结果：**最新 / 有更新 / 本地 / 连不上 / 需登录**，悬停看原因、用的哪个源、花了多少毫秒
+- 没检查结果：没有 RepoDigest 的标 **本地镜像**（本地 build 出来的，没远端可比），其余标 **未检查**
+
+一进镜像页就自动核一轮：缓存超过 10 分钟才真的去联网，检查中不重复触发（`dkUpdStartAsync`）。
+`docker images` 必须带 `--digests`，否则 JSON 里的 `Digest` 恒为 `<none>`，
+「本地构建」和「从仓库拉的」在界面上就分不出来了。

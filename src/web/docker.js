@@ -120,6 +120,8 @@ async function dkLoad(full) {
     }
     if (full) st.at = new Date().toTimeString().slice(0, 8);
     dkPaint();
+    // 镜像页的标签来自更新检查：缓存过期就在后台核一轮，不阻塞界面
+    if (st.tab === 'images' && st.sub === 'local') dkUpdAuto();
   } catch (e) {
     const box = document.getElementById('dkmBody');
     if (box) box.innerHTML = `<div class="card"><div class="empty">读取失败：${esc(e.message)}</div></div>`;
@@ -653,11 +655,15 @@ function dkImages(st) {
     if (!q) return true;
     return (i.repo + ' ' + i.tag + ' ' + (i.used_by || []).join(' ')).toLowerCase().includes(q);
   });
+  // 每行挂状态标签：先用上次更新检查的缓存，没有缓存就按本地信息给个诚实的说法
+  const upd = d.updates || {};
+  const updMap = {};
+  (upd.detail || []).forEach((it) => { updMap[it.ref] = it; });
   const rows = list.map((i) => `
     <div class="dkm-tr">
       <span class="dkm-img-ic">${dkCtrBadge({ repo: i.repo })}</span>
       <div class="dkm-ctr-name">
-        <div class="dkm-ctr-t">${esc(i.dangling ? '无标签镜像' : i.repo)}${i.dangling ? '<span class="dkm-tag bad">悬空</span>' : ''}</div>
+        <div class="dkm-ctr-t">${esc(i.dangling ? '无标签镜像' : i.repo)}${i.dangling ? '<span class="dkm-tag bad">悬空</span>' : ''}${dkImgTag(i, updMap[i.ref])}</div>
         <div class="dkm-ctr-s dkm-mono">${esc(i.id)}</div>
       </div>
       <span class="dkm-mono dkm-img-tag">${esc(i.dangling ? '无标签' : i.tag)}</span>
@@ -670,23 +676,80 @@ function dkImages(st) {
       </span>
     </div>`).join('');
 
+  const updSum = [
+    upd.update ? `${upd.update} 个有更新` : '',
+    upd.latest ? `${upd.latest} 个最新` : '',
+    upd.local ? `${upd.local} 个本地` : '',
+    upd.unreachable ? `${upd.unreachable} 个连不上` : '',
+    upd.auth ? `${upd.auth} 个需登录` : '',
+  ].filter(Boolean).join(' · ');
+  const updLine = upd.busy
+    ? `<div class="dkm-updline">${ico('refresh', 12)}正在向仓库核对版本…（加速源按延迟排序试，一般十几秒）</div>`
+    : upd.checked_at
+      ? `<div class="dkm-updline">上次检查 ${esc(upd.checked_at)} · ${esc(updSum || '没有可比对的镜像')}</div>`
+      : '';
+
   return `
     <div class="dkm-sec">
       <div class="dkm-tools">
         ${subTabs}
         <div class="dkm-search">${ico('search', 14)}<input id="dkmQ" placeholder="筛选本地镜像：名字 / 标签 / 容器" value="${esc(st.q)}"></div>
         <div class="dkm-tools-r">
+          <button class="btn btn-sm" data-act="dk-check-update">${ico('refresh', 13)}检查更新</button>
           <button class="btn btn-sm" data-act="dk-prune" data-kind="dangling">清理悬空</button>
           <button class="btn btn-sm" data-act="dk-prune" data-kind="build">清理构建缓存</button>
           <button class="btn btn-sm" data-act="dk-refresh">刷新</button>
         </div>
       </div>
+      ${updLine}
       <div class="dkm-tb dkm-tb-img">
         <div class="dkm-tr hd"><span></span><span>镜像</span><span>标签</span><span>大小</span><span>使用的容器</span><span>创建时间</span><span>操作</span></div>
         ${rows || '<div class="dkm-empty-line">没有匹配的镜像</div>'}
       </div>
     </div>
     ${st.pull ? dkPullPanel(st.pull) : ''}`;
+}
+
+/* 镜像行的状态标签：有检查结果就用结果，没有就按本地信息给个诚实的说法 */
+const DKM_UPD_TAG = {
+  latest: ['ok', '最新'], update: ['warn', '有更新'],
+  local: ['plain', '本地'], unreachable: ['bad', '连不上'], auth: ['blue', '需登录'],
+};
+
+function dkImgTag(i, it) {
+  if (i.dangling) return '';
+  if (it) {
+    const [cls, txt] = DKM_UPD_TAG[it.status] || ['plain', it.status || '未知'];
+    const tip = [it.note, it.source ? '源：' + it.source : '', it.ms ? it.ms + ' ms' : ''].filter(Boolean).join(' · ');
+    return `<span class="dkm-tag ${cls}" title="${esc(tip)}">${txt}</span>`;
+  }
+  if (!i.digest) return `<span class="dkm-tag" title="本地构建的镜像，没有远端仓库可以比对">本地镜像</span>`;
+  return `<span class="dkm-tag" title="还没有检查过更新">未检查</span>`;
+}
+
+/* 进镜像页自动核一次版本：10 分钟内查过就沿用缓存，检查中不重复触发 */
+async function dkUpdAuto() {
+  const st = dkmState();
+  const u = (st.data.images && st.data.images.updates) || {};
+  if (u.busy) { dkUpdWait(0); return; }
+  const age = u.checked_ts ? Date.now() / 1000 - u.checked_ts : 1e9;
+  if (age < 600) return;
+  try {
+    const r = await api('/api/docker/updates/check?async=1', { method: 'POST', body: '{}' });
+    if (r.started || r.busy) dkUpdWait(0);
+  } catch (e) { /* 自动检查失败就静默，用户点按钮时会看到原因 */ }
+}
+
+function dkUpdWait(n) {
+  const st = dkmState();
+  if (n > 60 || st.tab !== 'images' || !document.getElementById('dkmBody')) return;
+  setTimeout(async () => {
+    try {
+      const s = await api('/api/docker/updates/state');
+      if (s.busy) { dkUpdWait(n + 1); return; }
+      dkLoad(false);
+    } catch (e) { dkUpdWait(n + 1); }
+  }, 1500);
 }
 
 function dkPullPanel(p) {
@@ -1141,6 +1204,17 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'dk-check-update') {
     el.disabled = true;
+    if (st.tab === 'images') {
+      // 镜像页同步等会卡住界面：丢后台，标签会自己刷新出来
+      try {
+        const r = await api('/api/docker/updates/check?async=1', { method: 'POST', body: '{}' });
+        toast(r.started ? '正在核对版本，结果出来标签会自动更新' : '已经有一轮在查了，稍等', 4200);
+        dkLoad(false);
+        dkUpdWait(0);
+      } catch (err) { toast('检查失败：' + err.message); }
+      el.disabled = false;
+      return;
+    }
     toast('正在检查镜像更新…');
     try {
       const d = await api('/api/docker/updates/check', { method: 'POST', body: '{}' });
@@ -1151,7 +1225,7 @@ document.addEventListener('click', async (e) => {
         d.unreachable ? `${d.unreachable} 个连不上` : '',
         d.auth ? `${d.auth} 个需登录` : '',
       ].filter(Boolean);
-      toast(`检查完成：${parts.join('，') || '没有可比的镜像'}`, 5200);
+      toast(d.busy ? '已经有一轮在查了，稍等' : `检查完成：${parts.join('，') || '没有可比的镜像'}`, 5200);
       await dkLoad(false);
     } catch (err) { toast('检查失败：' + err.message); }
     el.disabled = false;

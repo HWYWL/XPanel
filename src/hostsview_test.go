@@ -95,7 +95,8 @@ func TestCardOSBrandFallsBackToLinux(t *testing.T) {
 		{"Linux", "", "", "iStoreOS 22.03.7", "openwrt"},
 		{"Linux", "weirdos", "", "WeirdOS 1.0", "linux"},
 		{"Linux", "", "", "", "linux"},
-		{"Darwin", "", "", "", ""},
+		{"Darwin", "", "", "", "macos"},
+		{"Darwin", "macos", "", "macOS 15.1", "macos"},
 	}
 	for _, c := range cases {
 		if got := cardOSBrand(c.kernel, c.id, c.like, c.name); got != c.want {

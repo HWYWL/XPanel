@@ -394,7 +394,7 @@ func ncStateHalfOpen(st string) bool {
 /* ---------------- 监听端口 ---------------- */
 
 func ncListens() []NCListen {
-	out, err := runCmd("ss", "-tulnpH")
+	out, err := ssRun("-tulnpH")
 	if err != nil {
 		return []NCListen{}
 	}
@@ -426,7 +426,7 @@ func ncListens() []NCListen {
 /* ---------------- 连接采集 ---------------- */
 
 func ncConns(listens []NCListen) []NCConn {
-	out, err := runCmd("ss", "-tunapH")
+	out, err := ssRun("-tunapH")
 	if err != nil {
 		return []NCConn{}
 	}
@@ -747,7 +747,7 @@ func ncPortRisk(port int) (string, string) {
 /* ---------------- 流量排行（ss -tin 字节差分） ---------------- */
 
 func ncSampleFlow() {
-	out, err := runCmd("ss", "-tunpH")
+	out, err := ssRun("-tunpH")
 	if err != nil {
 		return
 	}
@@ -762,7 +762,7 @@ func ncSampleFlow() {
 		dt = 1
 	}
 	// -t 的详细字节数在第二行（缩进行），所以自己按行扫
-	detailOut, err2 := runCmd("ss", "-tinpH")
+	detailOut, err2 := ssRun("-tinpH")
 	_ = out
 	if err2 != nil {
 		return

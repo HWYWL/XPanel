@@ -74,7 +74,7 @@ function tmForm(h) {
         <div class="tm-f"><label>地址</label><input class="inp" id="tmf-host" value="${esc(h.host || '')}" placeholder="192.168.1.10 或 域名"></div>
         <div class="tm-f tm-f-port"><label>端口</label><input class="inp" id="tmf-port" value="${h.port || 22}" inputmode="numeric"></div>
       </div>
-      <div class="tm-f"><label>用户名</label><input class="inp" id="tmf-user" value="${esc(h.user || '')}" placeholder="root" autocomplete="off"></div>
+      <div class="tm-f"><label>用户名</label><input class="inp" id="tmf-user" value="${esc(h.user || 'root')}" placeholder="root" autocomplete="off"></div>
       <div class="tm-f"><label>认证方式</label>
         <div class="tm-seg">
           <button class="tm-seg-b ${isKey ? '' : 'on'}" data-act="tm-auth" data-v="password">密码</button>

@@ -567,6 +567,7 @@ func dkUpdatesCheckAll() map[string]any {
 	dkUpdVal = map[string]any{
 		"count":       cnt[updUpdate],
 		"checked_at":  time.Now().Format("15:04"),
+		"checked_ts":  time.Now().Unix(),
 		"auto":        getDkSet().AutoUpdate,
 		"auto_count":  len(getDkSet().AutoCtrs),
 		"detail":      items,
@@ -589,4 +590,52 @@ func dkUpdatesCheckAll() map[string]any {
 		"reachable":   cnt[updLatest] + cnt[updUpdate] + cnt[updAuth],
 		"detail":      items,
 	}
+}
+
+/* ---------------- 后台跑一轮（镜像页一打开就自动查） ---------------- */
+
+var dkUpdBusy bool
+
+// dkUpdRunning 有没有一轮检查正在跑
+func dkUpdRunning() bool {
+	dkUpdMu.Lock()
+	defer dkUpdMu.Unlock()
+	return dkUpdBusy
+}
+
+// dkUpdStartAsync 后台跑一轮；已经有一轮在跑就返回 false，不排队也不重复联网
+func dkUpdStartAsync() bool {
+	dkUpdMu.Lock()
+	if dkUpdBusy {
+		dkUpdMu.Unlock()
+		return false
+	}
+	dkUpdBusy = true
+	dkUpdMu.Unlock()
+	go func() {
+		defer func() {
+			dkUpdMu.Lock()
+			dkUpdBusy = false
+			dkUpdMu.Unlock()
+		}()
+		dkUpdatesCheckAll()
+	}()
+	return true
+}
+
+// dkUpdRunSync 同步跑一轮（用户点按钮）；已经有一轮在跑就把 nil 交回去，别让两个请求打同一批仓库
+func dkUpdRunSync() map[string]any {
+	dkUpdMu.Lock()
+	if dkUpdBusy {
+		dkUpdMu.Unlock()
+		return nil
+	}
+	dkUpdBusy = true
+	dkUpdMu.Unlock()
+	defer func() {
+		dkUpdMu.Lock()
+		dkUpdBusy = false
+		dkUpdMu.Unlock()
+	}()
+	return dkUpdatesCheckAll()
 }

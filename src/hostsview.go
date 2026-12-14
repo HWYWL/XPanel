@@ -124,30 +124,82 @@ func poolSweep() {
    只依赖 POSIX sh + busybox，OpenWrt / iStoreOS / Debian / Alpine 都能跑。
    两段采样之间 sleep 0.35s：CPU 与网络速率都得靠两次读数相减。 */
 
+// hostCardScript 一张卡片要的全部读数。Linux/OpenWrt 走 /proc；
+// macOS 没有 /proc，用 sysctl / vm_stat / netstat 填出同样的段落格式，
+// 这样下面的解析逻辑一行都不用改。
 const hostCardScript = `export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+K=$(uname -s 2>/dev/null)
 echo '@@META'
-uname -r 2>/dev/null
-cut -d' ' -f1 /proc/uptime 2>/dev/null
-cut -d' ' -f1-3 /proc/loadavg 2>/dev/null
+if [ "$K" = "Darwin" ]; then
+  uname -r 2>/dev/null
+  bt=$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/^{ sec = \([0-9]*\).*/\1/p')
+  if [ -n "$bt" ]; then echo $(( $(date +%s) - bt )); else echo 0; fi
+  sysctl -n vm.loadavg 2>/dev/null | tr -d '{}'
+else
+  cut -d' ' -f1 /proc/uptime 2>/dev/null
+  cut -d' ' -f1-3 /proc/loadavg 2>/dev/null
+fi
 echo '@@CPU1'
-grep '^cpu ' /proc/stat 2>/dev/null
+if [ "$K" = "Darwin" ]; then
+  echo "cpu 0 0 0 0"
+else
+  grep '^cpu ' /proc/stat 2>/dev/null
+fi
 echo '@@NET1'
-cat /proc/net/dev 2>/dev/null
+if [ "$K" = "Darwin" ]; then
+  netstat -ib 2>/dev/null | awk 'NR>1 && $1!="lo0" { print $1": " $7 " 0 0 0 0 0 0 0 " $10 " 0 0 0 0 0 0 0" }' | sort -u
+else
+  cat /proc/net/dev 2>/dev/null
+fi
 sleep 0.35
 echo '@@CPU2'
-grep '^cpu ' /proc/stat 2>/dev/null
+if [ "$K" = "Darwin" ]; then
+  # macOS 没有 kern.cp_time，用 ps 的每进程 %cpu 之和除以核数当整机占用；
+  # 直接把结果编成「总计 100、其中 idle 若干」两列，解析那边照旧做差
+  ncpu=$(sysctl -n hw.ncpu 2>/dev/null)
+  [ -z "$ncpu" ] && ncpu=1
+  busy=$(ps -A -o pcpu= 2>/dev/null | awk -v n="$ncpu" '{s+=$1} END{printf "%d", s/n}')
+  [ -z "$busy" ] && busy=0
+  [ "$busy" -gt 100 ] && busy=100
+  echo "cpu $busy 0 0 $(( 100 - busy ))"
+else
+  grep '^cpu ' /proc/stat 2>/dev/null
+fi
 echo '@@NET2'
-cat /proc/net/dev 2>/dev/null
+if [ "$K" = "Darwin" ]; then
+  netstat -ib 2>/dev/null | awk 'NR>1 && $1!="lo0" { print $1": " $7 " 0 0 0 0 0 0 0 " $10 " 0 0 0 0 0 0 0" }' | sort -u
+else
+  cat /proc/net/dev 2>/dev/null
+fi
 echo '@@MEM'
-grep -E '^(MemTotal|MemAvailable|MemFree|Buffers|Cached):' /proc/meminfo 2>/dev/null
+if [ "$K" = "Darwin" ]; then
+  tot=$(sysctl -n hw.memsize 2>/dev/null)
+  pagesz=$(sysctl -n hw.pagesize 2>/dev/null)
+  vmstat=$(vm_stat 2>/dev/null)
+  free=$(echo "$vmstat" | sed -n 's/^Pages free: *\([0-9]*\)\./\1/p')
+  inactive=$(echo "$vmstat" | sed -n 's/^Pages inactive: *\([0-9]*\)\./\1/p')
+  spec=$(echo "$vmstat" | sed -n 's/^Pages speculative: *\([0-9]*\)\./\1/p')
+  purge=$(echo "$vmstat" | sed -n 's/^Pages purgeable: *\([0-9]*\)\./\1/p')
+  if [ -n "$tot" ] && [ -n "$pagesz" ]; then
+    echo "MemTotal: $(( tot / 1024 )) kB"
+    echo "MemAvailable: $(( ( ${free:-0} + ${inactive:-0} + ${spec:-0} + ${purge:-0} ) * pagesz / 1024 )) kB"
+  fi
+else
+  grep -E '^(MemTotal|MemAvailable|MemFree|Buffers|Cached):' /proc/meminfo 2>/dev/null
+fi
 echo '@@DF'
 df -P -k 2>/dev/null
 echo '@@OS'
 uname -s 2>/dev/null
 if [ -r /etc/os-release ]; then . /etc/os-release 2>/dev/null; fi
-echo "id=$ID"
-echo "like=$ID_LIKE"
-echo "name=$PRETTY_NAME"
+if [ "$K" = "Darwin" ]; then
+  echo "id=macos"
+  echo "name=$(sw_vers -productName 2>/dev/null) $(sw_vers -productVersion 2>/dev/null)"
+else
+  [ -n "$ID" ] && echo "id=$ID"
+  [ -n "$ID_LIKE" ] && echo "like=$ID_LIKE"
+  [ -n "$PRETTY_NAME" ] && echo "name=$PRETTY_NAME"
+fi
 echo '@@END'
 `
 
@@ -516,6 +568,8 @@ func osBrandByID(id string) string {
 		return "arch"
 	case "freebsd":
 		return "freebsd"
+	case "macos", "darwin", "osx":
+		return "macos"
 	case "windows":
 		return "windows"
 	case "amzn", "amazonlinux":
@@ -558,6 +612,8 @@ func cardOSBrand(kernel, id, like, name string) string {
 		}
 	}
 	switch strings.ToLower(strings.TrimSpace(kernel)) {
+	case "darwin":
+		return "macos"
 	case "freebsd", "openbsd", "netbsd":
 		return "freebsd"
 	case "windows", "mingw", "cygwin":
@@ -635,6 +691,9 @@ func cardOSVer(name string) string {
 	ver := strings.TrimPrefix(f[vi], "v")
 	if parts := strings.Split(ver, "."); len(parts) > 2 {
 		ver = parts[0] + "." + parts[1]
+	}
+	if i := strings.IndexByte(ver, '-'); i > 0 { // 25.12-SNAPSHOT / 7.9.10-r3 → 25.12 / 7.9
+		ver = ver[:i]
 	}
 	if out == "" {
 		return ver

@@ -111,6 +111,31 @@ type FirewallState struct {
 
 func firewallState() FirewallState {
 	st := FirewallState{Label: "未启用"}
+	// macOS 没有 iptables/nft，防火墙是 pf（pfctl 要 root，普通账号会直接报错）
+	if hostPlatGet().isMac() {
+		if out, err := runCmd("pfctl", "-s", "rules"); err == nil {
+			n := 0
+			for _, l := range strings.Split(out, "\n") {
+				t := strings.TrimSpace(l)
+				if strings.HasPrefix(t, "pass") || strings.HasPrefix(t, "block") || strings.HasPrefix(t, "anchor") {
+					n++
+				}
+			}
+			on := false
+			if info, err := runCmd("pfctl", "-s", "info"); err == nil {
+				on = strings.Contains(info, "Status: Enabled")
+			}
+			st.Active = on && n > 0
+			st.Engine = "pf"
+			st.Rules = n
+			if n == 0 {
+				st.Label = "pf 没有自定义规则"
+			} else {
+				st.Label = "pf " + strconv.Itoa(n) + " 条"
+			}
+			return st
+		}
+	}
 	if hasCmd("nft") {
 		out, err := runCmd("nft", "-j", "list", "ruleset")
 		if err == nil && strings.Contains(out, "\"rule\"") {
@@ -148,6 +173,10 @@ type Account struct {
 }
 
 func accounts() []Account {
+	// macOS 的账号在 DirectoryService 里，/etc/passwd 只有系统账号，读它等于读空
+	if hostPlatGet().isMac() {
+		return accountsMac()
+	}
 	b, err := hostReadFile("/etc/passwd")
 	if err != nil {
 		return nil
@@ -245,4 +274,32 @@ func orDash(s string) string {
 		return "—"
 	}
 	return s
+}
+
+// accountsMac macOS 用 dscl 列账号：一行一个名字，UID 再单独查一次太慢，
+// 所以一次要「名字 UID shell」三列。
+func accountsMac() []Account {
+	out, err := runCmd("sh", "-c", `dscl . -list /Users UniqueID 2>/dev/null | while read n u; do
+  sh=$(dscl . -read /Users/"$n" UserShell 2>/dev/null | sed 's/^UserShell: //')
+  echo "$n|$u|$sh"
+done`)
+	if err != nil {
+		return nil
+	}
+	var res []Account
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(strings.TrimSpace(line), "|")
+		if len(f) < 3 {
+			continue
+		}
+		uid, _ := strconv.Atoi(f[1])
+		if uid < 500 { // macOS 把 500 以下留给系统账号
+			continue
+		}
+		if strings.Contains(f[2], "false") || strings.Contains(f[2], "nologin") {
+			continue
+		}
+		res = append(res, Account{Name: f[0], UID: f[1], Shell: f[2], Kind: "user"})
+	}
+	return res
 }

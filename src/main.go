@@ -222,6 +222,38 @@ func defaultDataDir() string {
 		}
 	}
 
+	// macOS 上 /var/lib 要 root，普通用户跑不起来；桌面应用的惯例是 ~/Library
+	if runtime.GOOS == "darwin" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			dir := filepath.Join(home, "Library", "Application Support", "XPanel")
+			if pathIsDir(dir) {
+				return dir
+			}
+			if old := filepath.Join(home, ".xpanel"); pathIsDir(old) {
+				return old // 之前跑过命令行版就沿用，别丢配置
+			}
+			if err := os.MkdirAll(dir, 0o700); err == nil {
+				return dir
+			}
+			return filepath.Join(home, ".xpanel")
+		}
+	}
+
+	// OpenWrt 的 /var 是 /tmp 的软链（tmpfs），重启就没了：装在那里等于每次开机都要重填主机。
+	// 它的 overlay 里能持久写的只有 /etc 与 /root，按惯例放 /etc/xpanel。
+	if pathIsFile("/etc/openwrt_release") {
+		dir := "/etc/xpanel"
+		if pathIsDir(dir) {
+			return dir
+		}
+		if err := os.MkdirAll(dir, 0o700); err == nil {
+			return dir
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, ".xpanel")
+		}
+	}
+
 	const sysDir = "/var/lib/xpanel"
 	if err := os.MkdirAll(sysDir, 0o700); err == nil {
 		return sysDir
@@ -230,6 +262,12 @@ func defaultDataDir() string {
 		return filepath.Join(home, ".xpanel")
 	}
 	return filepath.Join(os.TempDir(), "xpanel")
+}
+
+// pathIsFile 判一个文件在不在（不跟软链深究，够用）
+func pathIsFile(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
 }
 
 // windowsLegacyDataDirs 是 Windows 上老版本可能用过的数据目录，只用于兼容读取。
@@ -347,6 +385,7 @@ func registerAPI(mux *http.ServeMux) {
 	h("/api/docker/mirrors/test", apiDkMirrorsTest)
 	h("/api/docker/mirrors/sync", apiDkMirrorsSync)
 	h("/api/docker/updates/check", apiDkUpdatesCheck)
+	h("/api/docker/updates/state", apiDkUpdatesState)
 	h("/api/docker/dirlist", apiDkDirList)
 
 	h("/api/services", apiServices)

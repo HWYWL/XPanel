@@ -117,9 +117,9 @@ function hcFormHTML() {
       <label class="hc-f"><span>地址</span>
         <input class="inp" id="hcAddr" placeholder="192.168.1.10 或 10.0.0.5:2222" autocomplete="off" required></label>
       <label class="hc-f hc-f-narrow"><span>端口</span>
-        <input class="inp" id="hcPort" placeholder="22" inputmode="numeric" autocomplete="off"></label>
+        <input class="inp" id="hcPort" value="22" placeholder="22" inputmode="numeric" autocomplete="off"></label>
       <label class="hc-f"><span>用户名</span>
-        <input class="inp" id="hcUser" placeholder="root" autocomplete="off" required></label>
+        <input class="inp" id="hcUser" value="root" placeholder="root" autocomplete="off" required></label>
       <label class="hc-f"><span>密码</span>
         <input class="inp" id="hcPass" type="password" placeholder="登录密码" autocomplete="new-password"></label>
     </div>

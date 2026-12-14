@@ -160,13 +160,14 @@ type Port struct {
 }
 
 func listeningPorts() []Port {
-	out, err := hostCommand("ss", "-lntupH").Output()
-	if err != nil {
-		out, err = hostCommand("ss", "-lntuH").Output()
+	s, err := ssRun("-lntupH")
+	if err != nil || s == "" {
+		s, err = ssRun("-lntuH") // 没有 -p 权限时退一步，至少把端口列出来
 		if err != nil {
 			return nil
 		}
 	}
+	out := []byte(s)
 	var rows []Port
 	// 双栈监听（0.0.0.0:p 与 [::]:p）会被 ss 列成两行，按 proto+port 合并，
 	// 否则端口统计与风险计数都会翻倍；绑定具体 IP 的条目仍然分别保留。
@@ -220,10 +221,11 @@ type Conn struct {
 }
 
 func establishedConns() []Conn {
-	out, err := hostCommand("ss", "-tnpH", "state", "established").Output()
+	s, err := ssRun("-tnpH", "state", "established")
 	if err != nil {
 		return nil
 	}
+	out := []byte(s)
 	var rows []Conn
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
@@ -241,7 +243,11 @@ func establishedConns() []Conn {
 				}
 			}
 		}
-		rows = append(rows, Conn{State: "ESTABLISHED", Local: f[2], Remote: f[3], Proc: proc})
+		local, peer := ssLocalPeer(f)
+		if local == "" || peer == "" {
+			continue
+		}
+		rows = append(rows, Conn{State: "ESTABLISHED", Local: local, Remote: peer, Proc: proc})
 	}
 	return rows
 }
@@ -465,4 +471,19 @@ func addrsOf(nic *net.Interface) []net.Addr {
 		return nil
 	}
 	return addrs
+}
+
+// ssLocalPeer 从 ss 的一行里挑出「本端地址 / 对端地址」。
+// 各版本的 ss 打不打印 State 列不一样（按 state 过滤时会省掉），
+// 所以不能按固定下标取：第一个带冒号的字段就是本端地址，下一个是对端。
+func ssLocalPeer(f []string) (local, peer string) {
+	for i := 0; i+1 < len(f); i++ {
+		if !strings.Contains(f[i], ":") || strings.HasPrefix(f[i], "users:") {
+			continue
+		}
+		if strings.Contains(f[i+1], ":") && !strings.HasPrefix(f[i+1], "users:") {
+			return f[i], f[i+1]
+		}
+	}
+	return "", ""
 }
