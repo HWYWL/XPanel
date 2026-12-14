@@ -154,13 +154,18 @@ fi
 sleep 0.35
 echo '@@CPU2'
 if [ "$K" = "Darwin" ]; then
-  # macOS 没有 kern.cp_time，用 ps 的每进程 %cpu 之和除以核数当整机占用；
-  # 直接把结果编成「总计 100、其中 idle 若干」两列，解析那边照旧做差
-  ncpu=$(sysctl -n hw.ncpu 2>/dev/null)
-  [ -z "$ncpu" ] && ncpu=1
-  busy=$(ps -A -o pcpu= 2>/dev/null | awk -v n="$ncpu" '{s+=$1} END{printf "%d", s/n}')
-  [ -z "$busy" ] && busy=0
-  [ "$busy" -gt 100 ] && busy=100
+  # macOS 没有 kern.cp_time：top -l 2 的第二帧才是真占用（第一帧是开机以来的均值）。
+  # 结果编成「总计 100、其中 idle 若干」两列，解析那边照旧两次采样做差。
+  idle=$(top -l 2 -n 0 -s 1 2>/dev/null | awk '/CPU usage/{l=$0} END{print l}' | sed -n 's/.*, \([0-9.]*\)% idle.*/\1/p')
+  if [ -n "$idle" ]; then
+    busy=$(awk -v i="$idle" 'BEGIN{b=100-i; if(b<0)b=0; if(b>100)b=100; printf "%d", b+0.5}')
+  else
+    ncpu=$(sysctl -n hw.ncpu 2>/dev/null)
+    [ -z "$ncpu" ] && ncpu=1
+    busy=$(ps -A -o pcpu= 2>/dev/null | awk -v n="$ncpu" '{s+=$1} END{printf "%d", s/n}')
+    [ -z "$busy" ] && busy=0
+    [ "$busy" -gt 100 ] && busy=100
+  fi
   echo "cpu $busy 0 0 $(( 100 - busy ))"
 else
   grep '^cpu ' /proc/stat 2>/dev/null
