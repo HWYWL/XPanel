@@ -45,8 +45,9 @@ DEVECO_SDK_HOME="$DEVECO_HOME/sdk" \
 - 或用本机 HoKit 的签名材料在命令行签（`hdc install` 只认已签名的 HAP）：
 
   ```bash
+  # 包名在 harmony/AppScope/app.json5 的 bundleName，profile 文件名跟着它走
   HOOKIT="D:/Program Files/HoKit/resources/assets/tools"
-  PROFILE="$APPDATA/ho-kit/signing/provisions/com.xpanel.app_*.p7b"
+  PROFILE="$APPDATA/ho-kit/signing/provisions/com.yi.panel_*.p7b"
   "$HOOKIT/jre/bin/java.exe" -jar "$HOOKIT/sign/libs/hap-sign-tool.jar" sign-app \
     -keyAlias hokit -keyPwd hokit9527 -keystorePwd hokit9527 \
     -signCode 1 -signAlg SHA256withECDSA -mode localSign \
@@ -56,8 +57,12 @@ DEVECO_SDK_HOME="$DEVECO_HOME/sdk" \
   hdc install -r entry-default-signed.hap
   ```
 
-  注意 profile 是**按包名绑设备**的：`com.xpanel.app_*.p7b` 里列了允许调试安装的
-  设备 UDID，换一台设备要先用 HoKit 连一次生成新的 profile。
+  注意 profile 是**按包名 + 设备**绑的：`com.yi.panel_*.p7b` 里同时写着 bundle-name
+  和允许调试安装的设备 UDID。换设备、或者**改包名**，旧的 profile 都不能用了 ——
+  `hap-sign-tool` 本身不校验，签得出来，但装的时候设备会报
+  `verify signature failed`（9568329）。这两种情况都得在 HoKit 里对新的 HAP
+  做一次「应用重签名」，它会按包名向云端重新申请一份 profile 并缓存到
+  `%APPDATA%/ho-kit/signing/provisions/`，之后命令行就能继续用。
 
 装好后**打开就是面板**，不需要填任何地址：Go 服务在应用进程里起来，绑 `127.0.0.1`
 的随机端口，Web 组件加载它。数据（认证、设置、主机列表、历史）存在应用沙箱里。

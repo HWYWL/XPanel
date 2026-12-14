@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "com.xpanel.app",
+    "bundleName": "com.yi.panel",
     "vendor": "xpanel",
     "versionCode": 1002001,
     "versionName": "1.2.1",
