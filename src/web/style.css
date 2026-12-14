@@ -135,7 +135,8 @@ button { font-family: inherit; }
   display: flex; flex-direction: column; overflow: hidden;
 }
 .brand { display: flex; align-items: center; gap: 9px; padding: 4px 10px 12px; }
-.brand-logo { width: 26px; height: 26px; border-radius: var(--radius-sm); flex: none; }
+/* 图标自己带圆角，别再叠一层 border-radius，否则小尺寸上会把圆角啃掉一圈 */
+.brand-logo { width: 26px; height: 26px; flex: none; }
 .brand-name { font-size: 14px; font-weight: 600; letter-spacing: .2px; }
 .brand-name small { display: block; font-size: 10.5px; font-weight: 400; color: var(--text-3); letter-spacing: .3px; }
 
@@ -228,7 +229,8 @@ button { font-family: inherit; }
 .sidebar-acct .sa-out:hover { color: var(--brand); background: var(--brand-weak); }
 .sidebar-acct .sa-out:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 
-.main { flex: 1; min-width: 0; padding: 0 4px 24px; }
+/* 顶部留 6px：远端模式下横幅已经贴边，本机模式横幅不出现，靠这点缝让卡片别顶到窗口沿 */
+.main { flex: 1; min-width: 0; padding: 6px 4px 24px; }
 
 /* ---------- 数据源（本机 / SSH 远端） ---------- */
 .src-chip {
@@ -248,29 +250,50 @@ button { font-family: inherit; }
 .src-chip.remote .src-txt { color: var(--text); font-weight: 500; }
 .src-chip .src-sw { flex: none; font-size: 11px; color: var(--text-4); }
 
+/* 数据源提示条：跟侧栏、卡片同色，只用一条分隔线跟下面的内容分开。
+   以前铺一层浅蓝底 + 圆角 + 四周留白，像在页面上贴了张色卡，和整片浅灰底撞在一起很脏。 */
 .src-banner {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  margin: 0 8px 8px; padding: 7px 12px;
+  display: flex; align-items: center; flex-wrap: wrap;
+  margin: 0; padding: 9px 20px;
   font-size: 12px; color: var(--text-2);
-  background: var(--brand-weak); border: 1px solid transparent; border-radius: var(--radius-btn);
+  background: var(--card);
+  border: 0; border-bottom: 1px solid var(--border);
+  border-radius: 0;
 }
-.src-banner.bad { background: var(--danger-weak); color: var(--danger); }
-/* 非 Linux 平台选「本机」：不是错误，是「这里读不到东西」，用提醒色 */
-.src-banner.warn { background: var(--warn-weak); color: var(--warn-ink); }
+/* hidden 属性默认的 display:none 会被上面的 display:flex 盖掉，得单独兜一下，
+   否则「本机」模式下会剩一条空白的白条和一根分隔线 */
+.src-banner[hidden] { display: none; }
+/* 连不上 / 读不到：这条提示要能一眼看见，但底色仍保持整页同色，只让文字和左边一道细线变色 */
+.src-banner.bad { color: var(--danger); }
+.src-banner.warn { color: var(--warn-ink); }
+.src-banner.bad, .src-banner.warn { box-shadow: inset 3px 0 0 currentColor; }
 .src-banner b { font-weight: 600; }
-.src-banner .src-b-ico { display: inline-flex; color: inherit; flex: none; }
+.src-banner .src-b-ico { display: inline-flex; color: inherit; flex: none; margin-right: 8px; }
 /* 文字块能收缩换行，否则窄屏上它会撑出容器把后半截裁掉 */
 .src-banner .src-b-txt { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
-/* 地址/延迟这类元信息单独一段：桌面接在后面，手机上整段落到第二行 */
-.src-banner .src-b-meta { flex: none; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+/* 地址/延迟这类元信息单独一段：桌面用竖线隔开，手机上整段落到第二行 */
+.src-banner .src-b-meta {
+  flex: none; margin-left: 10px; padding-left: 10px;
+  border-left: 1px solid var(--border-strong);
+  font-size: 11.5px; color: var(--text-3); white-space: nowrap;
+}
 .src-banner .sp { flex: 1; }
-.src-banner .btn { flex: none; }
+/* 「切换数据源」不再是白底小按钮，退成一条带竖线的文字动作，跟左边信息同一平面 */
+.src-banner .btn {
+  flex: none; margin-left: 14px; padding: 1px 0 1px 13px;
+  border: 0; border-left: 1px solid var(--border-strong);
+  background: none; border-radius: 0;
+  font-size: 12px; color: var(--text-2);
+}
+.src-banner .btn:hover { color: var(--brand); background: none; }
 .src-banner[data-act] { cursor: pointer; }
 @media (max-width: 720px) {
   /* 手机上按钮会把这一行挤爆，整条横幅可点就够了 */
   .src-banner .btn { display: none; }
-  .src-banner { row-gap: 2px; }
-  .src-banner .src-b-meta { flex: 1 1 100%; padding-left: 21px; }
+  .src-banner { row-gap: 3px; padding: 8px 14px; }
+  .src-banner .src-b-meta {
+    flex: 1 1 100%; margin-left: 0; padding-left: 21px; border-left: 0;
+  }
 }
 
 .src-modal { max-width: 460px; }
@@ -4594,7 +4617,7 @@ tr.sp-catfiles > td { padding: 0 12px 10px; background: var(--card); border-bott
 /* ---------- 关于产品 ---------- */
 .ab-top { border-radius: 0 0 var(--radius-card) var(--radius-card); border-top: none; }
 .ab-hero { display: flex; align-items: flex-start; gap: 18px; padding: 20px 20px 18px; flex-wrap: wrap; }
-.ab-logo { width: 72px; height: 72px; border-radius: 18px; flex: none; background: var(--brand-weak); object-fit: cover; }
+.ab-logo { width: 72px; height: 72px; flex: none; }
 .ab-main { flex: 1 1 300px; min-width: 0; }
 .ab-name { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; letter-spacing: -.3px; line-height: 1.35; }
 .ab-ver { font-family: var(--mono); font-size: 11.5px; font-weight: 500; letter-spacing: 0; color: var(--brand); background: var(--brand-weak); border-radius: var(--radius-mini); padding: 2px 6px; }
@@ -4672,7 +4695,7 @@ tr.sp-catfiles > td { padding: 0 12px 10px; background: var(--card); border-bott
 }
 @media (max-width: 760px) {
   .ab-hero { padding: 16px; gap: 14px; }
-  .ab-logo { width: 56px; height: 56px; border-radius: 14px; }
+  .ab-logo { width: 56px; height: 56px; }
   .ab-name { font-size: 18px; }
   .ab-acts { flex-direction: row; width: 100%; gap: 6px; }
   .ab-acts .btn { flex: 1; padding: 0 8px; }

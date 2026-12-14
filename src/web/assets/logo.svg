@@ -1,9 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="XPanel">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="XPanel">
   <title>XPanel</title>
-  <g fill="none" stroke="#2563eb" stroke-width="2.4" stroke-linecap="square">
-    <path d="M4 20.4h16"/>
-    <path d="M6.6 4.2 17.4 16.2"/>
-    <path d="M17.4 4.2 6.6 16.2"/>
+  <defs>
+    <linearGradient id="xpanel-tile" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#34383f"/>
+      <stop offset="1" stop-color="#191b1e"/>
+    </linearGradient>
+    <linearGradient id="xpanel-accent" x1="352" y1="590" x2="672" y2="308" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6aa8ff"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <!-- 深色圆角片：跟浅灰底拉开层次，小尺寸也不糊 -->
+  <rect x="100" y="100" width="824" height="824" rx="192" fill="url(#xpanel-tile)"/>
+  <!-- 双色 X：一笔浅、一笔品牌蓝，与 XTerm 的图标同族 -->
+  <path d="M352 308 672 590" stroke="#e9ebef" stroke-width="92" stroke-linecap="round" fill="none"/>
+  <path d="M352 590 672 308" stroke="url(#xpanel-accent)" stroke-width="92" stroke-linecap="round" fill="none"/>
+  <!-- 底部三段栅格：容量 / 状态 / 告警，替代 XTerm 那条光标横杠 -->
+  <g fill="url(#xpanel-accent)">
+    <rect x="388" y="658" width="118" height="58" rx="29"/>
+    <rect x="522" y="658" width="62" height="58" rx="29" opacity=".62"/>
+    <rect x="600" y="658" width="36" height="58" rx="29" opacity=".32"/>
   </g>
-  <rect x="10.6" y="8.8" width="2.8" height="2.8" rx="0.6" fill="#2563eb"/>
 </svg>

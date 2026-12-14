@@ -14,7 +14,7 @@ DESKTOP_LINUX := linux-amd64 linux-arm64
 
 .PHONY: help build all linux windows macos desktop-linux pkg pkg-deb pkg-rpm pkg-win pkg-macos \
         $(addprefix dist-,$(DIST_TARGETS)) $(addprefix dist-desktop-,$(DESKTOP_LINUX)) \
-        run run-window fmt vet clean winres
+        run run-window fmt vet clean winres icons
 
 # 默认纯 Go（CGO 关）：服务器形态的产物必须能在没有图形库的机器上跑。
 CGO  ?= 0
@@ -48,6 +48,7 @@ help:
 	@echo "pkg-macos 打出 .app.zip + .dmg（只能在 mac 上跑）"
 	@echo "run     本机跑起来（数据写 ./data，端口 127.0.0.1:8686）"
 	@echo "run-window 本机带窗口跑（开发调试窗口用）"
+	@echo "icons   重画 logo（PNG/SVG 同源几何）并顺带重生成 exe 图标资源"
 	@echo "winres  换图标后重生成 src/rsrc_windows_*.syso（exe 自带的图标资源）"
 	@echo "fmt / vet / clean"
 
@@ -57,6 +58,12 @@ winres:
 	cd scripts/winres && go mod download
 	cd scripts/winres && go run . ../../packaging/windows/xpanel.ico ../../src/rsrc_windows_amd64.syso amd64
 	cd scripts/winres && go run . ../../packaging/windows/xpanel.ico ../../src/rsrc_windows_arm64.syso arm64
+
+# 改 logo 只改 scripts/logoicon 里的几何，PNG 与 .ico 一起重画，
+# 再把 .ico 编进 exe 的资源段。SVG 是同一套几何手抄过去给浏览器用的。
+icons:
+	cd scripts/logoicon && go run . -out ../../src/web/assets -ico ../../packaging/windows/xpanel.ico
+	$(MAKE) winres
 
 build:
 	cd src && CGO_ENABLED=0 $(GO) build $(FLAGS) -o ../xpanel .

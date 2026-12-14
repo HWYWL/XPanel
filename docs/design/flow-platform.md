@@ -124,6 +124,25 @@ Windows 和 macOS 上「本机」没有可读数据，这是预期行为，不�
   换了 `packaging/windows/xpanel.ico` 才要重跑。`application.Options.Icon` 另外塞了一份
   `web/assets/logo.png` 兜底（`go run` 没资源时窗口图标也不空）。安装包的快捷方式图标
   仍由 NSIS 的 `-DICON` 指定，和 exe 里的是同一张图
+- **logo 是画出来的，不是切图**：`scripts/logoicon/` 里只有一套 1024 坐标系的几何
+  （深色圆角片 + 双色 X + 底部三段栅格，和 XTerm 的图标同族），按目标尺寸现场 4×4 超采样
+  渲染，所以 16px 的图标不是 512 缩下来的，描边和圆角不会糊。`make icons` 一次产出
+  `web/assets/logo.png`（512，兜底图标用）、`packaging/windows/xpanel.ico`
+  （16/24/32/48/64/128/256 七档，PNG 压缩的 Vista+ 格式）并顺手重跑 `winres` 生成 `.syso`。
+  `web/assets/logo.svg` 是同一套几何手抄的一份矢量（侧栏 26px、关于页 72px、favicon 用它），
+  改几何要两边一起改。图标自己带圆角，`border-radius` 不要再叠一层，否则小尺寸会把圆角啃掉一圈
+
+## 界面配色
+
+- 整片只有一个底色：侧栏、卡片、**顶部数据源提示条**都是 `--card` 白，页面底是 `--bg` 浅灰。
+  提示条早年铺的是 `--brand-weak` 浅蓝底 + 圆角 + 四周留白，像在页面上贴了张色卡，
+  和浅灰底撞在一起显脏——现在改成**通栏白条 + 一条 1px 底线**，靠分隔线而不是底色分区
+- 条内三段之间也用 1px 竖线分隔（`--border-strong`）：「在查看谁的数据 | root@addr · SSH 读取 · 35ms
+  | 切换数据源」，动作退成同平面的文字按钮，不再是白底小胶囊
+- 连不上 / 读不全时仍保持白底，只让文字和左边一道 3px 细线（`box-shadow: inset`）换成
+  危险色 / 提醒色，失败要跳出来但不破坏整页的同一底色
+- `[hidden]` 一定要配 `.src-banner[hidden] { display: none }`：`.src-banner` 的
+  `display: flex` 会盖掉浏览器默认的 `[hidden]`，少了这条「本机」模式会多出一条空白白条
 
 ## 鸿蒙客户端
 
