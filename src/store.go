@@ -40,6 +40,9 @@ type Settings struct {
 	// 联网代理
 	Proxy ProxySettings `json:"proxy"`
 
+	// 局域网访问（桌面客户端）：打开后手机/平板能连这块面板，需要登录密码
+	LanAccess bool `json:"lan_access"`
+
 	// 旧字段：1.4.1 之前叫 bigscreen_pass，读的时候迁移到 ScreenPass
 	BigscreenPass string `json:"bigscreen_pass,omitempty"`
 }

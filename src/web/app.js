@@ -22,6 +22,7 @@ const ICO = {
   tunnel: '<path d="M2.25 20.25h19.5"/><path d="M3.75 20.25V12a8.25 8.25 0 0 1 16.5 0v8.25"/><path d="M8.25 20.25v-3a3.75 3.75 0 0 1 7.5 0v3"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="2.6"/><path d="M10.4 5.4h3.2"/><path d="M10 18.6h4"/>',
   wifi: '<path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><path d="M12 20h.01"/><path d="M2 9a15 15 0 0 1 20 0"/>',
   ethernet: '<rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 17.5h.01M10 17.5h.01M14 17.5h.01M18 17.5h.01"/><path d="M12 14V8"/><path d="M8 8h8"/>',
   temp: '<path d="M14 14.76V4a2 2 0 0 0-4 0v10.76a4 4 0 1 0 4 0Z"/>',
@@ -375,7 +376,15 @@ async function api(path, opt) {
     authGuard();
     throw new Error('未登录');
   }
-  if (!res.ok) throw new Error('HTTP ' + res.status);
+  if (!res.ok) {
+    // 后端出错时正文里带着人话（端口被占用、要密码…），别把它折成一句 HTTP 500
+    let msg = 'HTTP ' + res.status;
+    try {
+      const j = await res.json();
+      if (j && j.error) msg = j.error;
+    } catch (e) { /* 不是 JSON 就用状态码 */ }
+    throw new Error(msg);
+  }
   const json = await res.json();
   if (json && json.ok === false) throw new Error(json.error || '请求失败');
   return json.data;

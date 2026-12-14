@@ -4578,6 +4578,16 @@ tr.sp-catfiles > td { padding: 0 12px 10px; background: var(--card); border-bott
 .st2-bad { color: var(--danger); font-size: 12.5px; }
 .st2-state { font-weight: 500; }
 .st2-state.on { color: var(--brand); }
+/* 手机要照着敲的地址：等宽、可选中，别让长地址把行挤变形 */
+/* 父级 .st2-c 是 flex，display:block 不管用，靠 flex-basis 100% 独占一行 */
+.st2-lan-alt { flex: 0 0 100%; margin-top: 2px; }
+.st2-lan-need { flex-direction: column; align-items: flex-start; gap: 4px; }
+.st2-lan-url {
+  display: inline-block; padding: 3px 8px; margin-right: 8px;
+  border-radius: var(--radius-sm); background: var(--surface);
+  font: 12.5px/1.5 var(--mono, ui-monospace, "SFMono-Regular", Consolas, monospace);
+  color: var(--text); user-select: all; word-break: break-all;
+}
 
 .st2-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
 .st2-pick { display: flex; align-items: flex-start; gap: 10px; text-align: left; border: 1px solid var(--border); background: var(--card); border-radius: var(--radius-inner); padding: 12px; cursor: pointer; }

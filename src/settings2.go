@@ -80,6 +80,7 @@ func applySettingsPatch(s *Settings, patch map[string]json.RawMessage) {
 	dec("notify_policy", &s.Policy)
 	dec("ai", &s.Ai)
 	dec("proxy", &s.Proxy)
+	dec("lan_access", &s.LanAccess)
 }
 
 // apiSettings2 设置页整包：设置 + 渠道目录 + AI 预设（Key 只给尾号）
@@ -95,6 +96,7 @@ func apiSettings2(w http.ResponseWriter, r *http.Request) {
 		"ai_presets":    aiPresets(),
 		"ai_key":        aiKeyInfo(),
 		"ai_today":      aiTodayUsed(),
+		"lan":           lanInfo(),
 	})
 }
 

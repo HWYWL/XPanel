@@ -263,10 +263,12 @@ func apiAuthStatus(w http.ResponseWriter, r *http.Request) {
 	authMu.Unlock()
 	ok(w, map[string]any{
 		"initialized": authInitialized(),
-		"authed":      authed && !authNoAuth() || authNoAuth(),
+		"authed":      authed && !authNoAuthReq(r) || authNoAuthReq(r),
 		"user":        name,
 		"current":     user,
-		"no_auth":     authNoAuth(),
+		"no_auth":     authNoAuthReq(r),
+		// 桌面客户端：本机免登录，但「设置密码」是有意义的（手机从局域网进来要用）
+		"client_mode": clientMode && !lanForcedAuth(r),
 		"pass_min":    minPassLen, // 前端别自己写死「8 位」，以后调规则两边不会漂
 		// 未初始化时告诉前端「这台机器现在允不允许初始化」，免得用户填完账号密码
 		// 才收到一句 100 多字的拒绝说明。已初始化时无意义，一律给 true。

@@ -130,23 +130,33 @@ func main() {
 			go func() { errs <- (&http.Server{Handler: handler}).Serve(ln) }()
 		}
 	}
-	ln, err := net.Listen("tcp", *listen)
-	if err != nil {
-		log.Fatalf("listen %s: %v", *listen, err)
-	}
-	log.Printf("XPanel %s listening %s", version, *listen)
+	// 桌面客户端：设置里开了「允许手机访问」就绑 0.0.0.0（局域网要登录），
+	// 否则仍然只绑回环。服务器形态原样使用 -listen。
+	var serve http.Handler = handler
 	if clientMode {
-		log.Printf("客户端模式：只监听本机、无需登录；要让局域网里别人访问，用 -listen 0.0.0.0:8686")
+		// 局域网来的请求先过一道闸：开关没开直接拒，开了要求登录；回环照旧免登录
+		serve = lanGate(handler)
 	}
-	// 先把服务跑起来：窗口里的页面、和可能的浏览器，都靠这一个 listener
-	go func() { errs <- (&http.Server{Handler: handler}).Serve(ln) }()
+	addr := initLanAccess(*listen)
+	rootHandler = serve
+	if err := serveSwitch(addr, serve); err != nil {
+		log.Fatalf("listen %s: %v", addr, err)
+	}
+	log.Printf("XPanel %s listening %s", version, addr)
+	if clientMode {
+		if lanListening {
+			log.Printf("客户端模式：本机免登录；局域网已开放，访问面板需要登录密码")
+		} else {
+			log.Printf("客户端模式：只监听本机、无需登录；手机访问请在「软件设置 → 网络」里打开")
+		}
+	}
 
 	// 桌面版默认用自己的窗口，不甩一个浏览器标签页给用户。
 	// 窗口机制是 Wails v3（Windows/macOS 默认产物就带 window 标签，Linux 桌面另有
 	// xpanel-desktop-* 变体）。窗口一关就等于退出程序——不然服务还在后台跑，
 	// 用户会以为没关掉。
 	if *window && windowSupported() {
-		if err := runAppWindow(browserURL(*listen), "XPanel"); err == nil {
+		if err := runAppWindow(browserURL(addr), "XPanel"); err == nil {
 			log.Printf("窗口已关闭，退出")
 			os.Exit(0)
 		} else {
@@ -154,9 +164,14 @@ func main() {
 		}
 	}
 	if *open && (clientMode || desktop || openSet) {
-		go openUILater(browserURL(*listen))
+		go openUILater(browserURL(addr))
 	}
-	log.Fatal(<-errs)
+	// 监听已经交给 serveSwitch 管（开关局域网访问时会整体换一次），
+	// 这里只需要把进程挂住；unix socket 那条如果真的出错就退出。
+	if len(errs) > 0 {
+		log.Fatal(<-errs)
+	}
+	select {}
 }
 
 // isLoopbackListen 判断监听地址是不是只有本机能访问
@@ -447,6 +462,8 @@ func registerAPI(mux *http.ServeMux) {
 	h("/api/settings/save", apiSettingsSave)
 	// 软件设置（通用 / 通知 / AI 助手 / 网络 四页签）
 	h("/api/settings2", apiSettings2)
+	// 局域网访问开关（桌面客户端给手机开的口子）
+	h("/api/lan", apiLan)
 	h("/api/notify/channels", apiChList)
 	h("/api/notify/channels/save", apiChSave)
 	h("/api/notify/channels/delete", apiChDelete)

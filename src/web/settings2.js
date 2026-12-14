@@ -9,6 +9,7 @@ const ST2 = {
   cats: [],
   ai: { presets: [], models: [], key: null, today: 0, testing: false, modelsLoading: false, msg: '', ok: true, keyInput: '' },
   proxy: { res: null, testing: false, msg: '' },
+  lan: null,
   saveState: 'saved',
   saveErr: '',
   saveTimer: null,
@@ -91,6 +92,7 @@ async function st2Load() {
   ST2.ai.today = d.ai_today || 0;
   ST2.ai.models = [];
   ST2.ai.keyInput = '';
+  ST2.lan = d.lan || null;
   S.settings = d.settings;
 }
 
@@ -148,14 +150,37 @@ function st2GeneralTab() {
 
 // 账号：XPanel 自带登录，所以改密码和退出要有个正经入口
 function st2AccountCard() {
-  // 关掉登录的部署（XPANEL_NO_AUTH=1）不该出现改密码/退出这些点不动的按钮
-  if (typeof AUTH !== 'undefined' && AUTH.no_auth) return '';
-  const u = (typeof AUTH !== 'undefined' && AUTH.user) || 'admin';
+  const a = (typeof AUTH !== 'undefined' && AUTH) || {};
+  // 关掉登录的部署（XPANEL_NO_AUTH=1）不该出现改密码/退出这些点不动的按钮。
+  // 桌面客户端是例外：本机确实不用登录，但手机从局域网进来要用密码，得给个设置入口。
+  if (a.no_auth && !a.client_mode) return '';
+  const u = a.user || 'admin';
+  if (a.client_mode && !a.initialized) {
+    return `<div class="card st2-card">
+      <div class="st2-card-h">
+        <div><div class="st2-card-t">${ico('shield', 14)}访问密码</div>
+          <div class="st2-card-s">这台电脑上用不着登录；手机从局域网打开面板时要用它，所以先设一个</div></div>
+        <div class="st2-card-a"><b class="st2-state">未设置</b></div>
+      </div>
+      <div class="st2-row">
+        <span class="st2-l">设置密码</span>
+        <span class="st2-c st2-pwrow">
+          <input class="inp st2-w-sm" type="password" id="st2PwSet" placeholder="至少 8 位" autocomplete="new-password">
+          <input class="inp st2-w-sm" type="password" id="st2PwSet2" placeholder="再输一次" autocomplete="new-password">
+          <button class="btn btn-sm btn-primary" data-act="st2-pw-setup">保存密码</button>
+        </span>
+      </div>
+      <div class="st2-row"><span class="st2-l"></span><span class="st2-c"><span class="st2-hint">账号名固定 admin。忘了密码：停掉面板，删掉数据目录里的 auth.json 再启动。</span></span></div>
+    </div>`;
+  }
+  const sub = a.no_auth
+    ? '本机免登录；这个密码用于手机等局域网设备访问面板'
+    : `当前账号 <b>${esc(u)}</b>；会话存在内存里，面板重启后需要重新登录`;
   return `<div class="card st2-card">
     <div class="st2-card-h">
       <div><div class="st2-card-t">${ico('shield', 14)}登录账号</div>
-        <div class="st2-card-s">当前账号 <b>${esc(u)}</b>；会话存在内存里，面板重启后需要重新登录</div></div>
-      <div class="st2-card-a"><button class="st2-act danger" data-act="st2-logout">退出登录</button></div>
+        <div class="st2-card-s">${sub}</div></div>
+      ${a.no_auth ? '' : '<div class="st2-card-a"><button class="st2-act danger" data-act="st2-logout">退出登录</button></div>'}
     </div>
     <div class="st2-row">
       <span class="st2-l">修改密码</span>
@@ -526,6 +551,43 @@ function st2AiTab() {
 
 /* ---------------- 网络 ---------------- */
 
+/* 手机 / 平板访问：桌面版默认只监听回环，手机连不上。
+   这个开关把监听到局域网，同时要求局域网设备用登录密码进来。 */
+function st2LanCard() {
+  const l = ST2.lan;
+  if (!l || !l.supported) return '';
+  const on = !!l.enabled;
+  const urls = l.urls || [];
+  const url = urls[0] || '';
+  const alt = urls.slice(1);
+  return `<div class="card st2-card">
+    <div class="st2-card-h">
+      <div><div class="st2-card-t">${ico('phone', 14)}手机 / 平板访问</div>
+        <div class="st2-card-s">桌面版默认只服务这台电脑。打开开关后，同一个网络里的手机就能打开这块面板，看到的数据和电脑上一模一样。</div></div>
+      <div class="st2-card-a"><b class="st2-state ${on ? 'on' : ''}">${on ? '已开放' : '仅本机'}</b></div>
+    </div>
+    <div class="st2-row">
+      <span class="st2-l">允许局域网访问</span>
+      <span class="st2-c">
+        <span class="switch ${on ? 'on' : ''}" data-act="st2-lan-toggle"></span>
+        ${on ? '局域网内设备需要登录密码才能进' : '关着的时候端口不对外，扫描器也看不到'}
+      </span>
+    </div>
+    ${on ? `<div class="st2-row">
+      <span class="st2-l">手机打开这个地址</span>
+      <span class="st2-c">
+        ${url ? `<code class="st2-lan-url">${esc(url)}</code><button class="st2-act" data-act="st2-lan-copy">复制</button>`
+      : '<span class="st2-bad">没找到内网地址：这台电脑可能没接网线 / Wi-Fi</span>'}
+        ${alt.length ? `<span class="st2-hint st2-lan-alt">其它网卡：${alt.map((u) => esc(u)).join('、')}</span>` : ''}
+      </span>
+    </div>` : ''}
+    ${l.has_pass ? '' : `<div class="st2-row"><span class="st2-l"></span><span class="st2-c st2-lan-need">
+      <span class="st2-bad">还没有登录密码</span>
+      <span class="st2-hint">开放给局域网之前先设一个，否则同一个 Wi-Fi 里谁都能打开这块面板</span>
+      <button class="st2-act" data-act="st2-lan-gopass">去设置密码</button></span></div>`}
+  </div>`;
+}
+
 function st2NetTab() {
   const p = ST2.cfg.proxy || {};
   const r = ST2.proxy.res;
@@ -540,7 +602,7 @@ function st2NetTab() {
       </span>
     </div>`;
   };
-  return `<div class="card st2-card">
+  return st2LanCard() + `<div class="card st2-card">
     <div class="st2-card-h"><div>
       <div class="st2-card-t">${ico('globe', 14)}联网代理</div>
       <div class="st2-card-s">用于面板自身联网（AI 助手、检查更新、拉取镜像时的代理优先通道）；不改系统设置、不改 Docker 配置。</div>
@@ -704,6 +766,46 @@ document.addEventListener('click', async (e) => {
   if (act === 'st2-tab') {
     ST2.tab = t.dataset.tab;
     document.querySelectorAll('.st2-tabs .tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === ST2.tab));
+    st2PaintBody();
+    return;
+  }
+  if (act === 'st2-pw-setup') {
+    const p1 = (document.querySelector('#st2PwSet') || {}).value || '';
+    const p2 = (document.querySelector('#st2PwSet2') || {}).value || '';
+    const min = (typeof AUTH !== 'undefined' && AUTH.pass_min) || 8;
+    if (p1 !== p2) { toast('两次输入的密码不一样', 3000); return; }
+    if (p1.length < min) { toast('密码至少 ' + min + ' 位', 3000); return; }
+    try {
+      await api('/api/auth/setup', { method: 'POST', body: JSON.stringify({ user: 'admin', password: p1 }) });
+      AUTH.initialized = true;
+      AUTH.user = 'admin';
+      if (ST2.lan) ST2.lan.has_pass = true;
+      toast('密码已设置，现在可以开放局域网访问了');
+      st2PaintBody();
+    } catch (e) { toast('设置失败：' + e.message, 4200); }
+    return;
+  }
+  if (act === 'st2-lan-toggle') {
+    const want = !(ST2.lan && ST2.lan.enabled);
+    t.style.pointerEvents = 'none';
+    try {
+      ST2.lan = await api('/api/lan', { method: 'POST', body: JSON.stringify({ enabled: want }) });
+      ST2.cfg.lan_access = want;
+      toast(want ? '已开放局域网访问，用上面的地址在手机上打开' : '已关闭，手机不能再访问');
+    } catch (e) {
+      toast(e.message || '切换失败', 4200);
+    }
+    st2PaintBody();
+    return;
+  }
+  if (act === 'st2-lan-copy') {
+    const u = ((ST2.lan && ST2.lan.urls) || [])[0] || '';
+    if (u) toast((await abCopy(u)) ? '地址已复制' : '复制失败，请手动记下');
+    return;
+  }
+  if (act === 'st2-lan-gopass') {
+    ST2.tab = 'general';
+    document.querySelectorAll('.st2-tabs .tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === 'general'));
     st2PaintBody();
     return;
   }
