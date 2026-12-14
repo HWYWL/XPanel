@@ -132,6 +132,8 @@ async function tmSave(id) {
     tmCloseForm();
     toast(id ? '已保存' : '主机已添加');
     tmRenderList();
+    // 「我的主机」也用这套表单改配置，存完得让那一页重画（它不在终端页，tmRenderList 会直接返回）
+    if (typeof hcHostSaved === 'function') hcHostSaved(id);
   } catch (e) {
     toast('保存失败：' + e.message, 3200);
   }

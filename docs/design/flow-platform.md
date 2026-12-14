@@ -51,7 +51,14 @@ Windows 和 macOS 上「本机」没有可读数据，这是预期行为，不�
 桌面客户端没有「本机」可看，所以首屏不是面板而是主机列表，`#/hosts` 是它的落地路由：
 
 - 一行一台机器：系统图标（图标下面一行短版本，如「Debian 12」）、名字与地址、
-  CPU / 内存 / 磁盘 / 网络四列读数（细条 + 数值），行尾只有一个「›」。点整行进那台机器的面板
+  CPU / 内存 / 磁盘 / 网络四列读数（细条 + 数值）。点整行进那台机器的面板
+- 行尾是**编辑 / 删除**两个图标按钮（`data-act="hc-edit|hc-del"`），内置「本机」不出现：
+  编辑直接复用 SSH 终端页那套表单（`tmOpenForm`，按 id 去 `/api/ssh/hosts` 取原始字段），
+  保存后 `tmSave` 回调 `hcHostSaved` 重画列表；改的若是当前数据源，还会按新配置重新
+  `POST /api/host/select` 再重载，否则面板还在用旧连接。删除走 `#modalRoot` 里的确认弹窗，
+  删掉当前数据源时后端 `sshHostDelete` 会 `srcSet("", true)` 把数据源切回本机
+- 卡片缓存里留着上一轮的采集值，但 `Name/Addr/User/Kind/Group` 是配置项：
+  `cardApplyIdentity` 每次都用最新配置覆盖一遍，改完名字不用等缓存过期
 - 图标是发行版官方 logo（`src/web/assets/os/*.svg`，来自 XTerm 的图标集）：
   `@@OS` 段读 `/etc/os-release` 的 `ID` / `ID_LIKE` / `PRETTY_NAME`，Armbian、iStoreOS 这类
   写的是 `ID=debian` / `ID=openwrt`，所以先看 `PRETTY_NAME` 再退回 `ID`、`ID_LIKE`，

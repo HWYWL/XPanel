@@ -246,14 +246,28 @@ func sshHostDelete(id string) error {
 		return errors.New("内置的「本机」不能删除")
 	}
 	sshMu.Lock()
-	defer sshMu.Unlock()
+	idx := -1
 	for i := range sshHosts {
 		if sshHosts[i].ID == id {
-			sshHosts = append(sshHosts[:i], sshHosts[i+1:]...)
-			return saveSshHostsLocked()
+			idx = i
+			break
 		}
 	}
-	return errors.New("主机不存在")
+	if idx < 0 {
+		sshMu.Unlock()
+		return errors.New("主机不存在")
+	}
+	sshHosts = append(sshHosts[:idx], sshHosts[idx+1:]...)
+	err := saveSshHostsLocked()
+	sshMu.Unlock()
+	if err != nil {
+		return err
+	}
+	// 删掉的正好是当前数据源：切回本机，否则后面每个接口都会去连一个已经不存在的 id
+	if srcID() == id {
+		_ = srcSet("", true)
+	}
+	return nil
 }
 
 // 握手阶段只记主机指纹，不记「用过」——认证失败时不该把卡片刷成「刚刚」

@@ -712,16 +712,22 @@ func cardOSVer(name string) string {
 
 /* ---------------- 单台采集 ---------------- */
 
-// probeHost 连上（或复用）一台主机，取回一张卡片。失败时返回带 Err 的卡片而不是 error：
-// 首页要的是「这台连不上」，不是整页报错。
-func probeHost(h SshHost) hostCard {
-	c := hostCard{
-		ID: h.ID, Name: h.Name, Addr: h.Host, User: h.User, Kind: h.Kind, Group: h.Group,
-		Current: h.ID == srcID(),
-	}
+// 卡片上这几个字段是「配置」而不是「采集值」：改完名字/地址/账号，缓存的采集数据可以继续用，
+// 但这几个必须按最新配置覆盖，否则要等缓存过期才能看到新名字。
+func cardApplyIdentity(c *hostCard, h SshHost) {
+	c.ID, c.Name, c.Kind, c.Group, c.User = h.ID, h.Name, h.Kind, h.Group, h.User
+	c.Addr = h.Host
 	if h.Port > 0 && h.Port != 22 {
 		c.Addr = fmt.Sprintf("%s:%d", h.Host, h.Port)
 	}
+	c.Current = h.ID == srcID()
+}
+
+// probeHost 连上（或复用）一台主机，取回一张卡片。失败时返回带 Err 的卡片而不是 error：
+// 首页要的是「这台连不上」，不是整页报错。
+func probeHost(h SshHost) hostCard {
+	var c hostCard
+	cardApplyIdentity(&c, h)
 	t0 := time.Now()
 
 	cli := poolTake(h.ID)
@@ -918,10 +924,8 @@ func hostCards() []hostCard {
 		go func(i int, h SshHost) {
 			defer wg.Done()
 			c := cardStateFor(h.ID).probe(h)
-			if c.ID == "" { // 兜底：极端情况下没采到也要有可点的卡片
-				c = hostCard{ID: h.ID, Name: h.Name, Addr: h.Host, User: h.User, Kind: h.Kind, Group: h.Group}
-			}
-			c.Current = h.ID == srcID()
+			// 缓存命中时 name/addr 可能还是改配置之前的，统一按最新配置盖一遍
+			cardApplyIdentity(&c, h)
 			cards[i] = c
 		}(i, h)
 	}

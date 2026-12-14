@@ -5145,8 +5145,17 @@ table.tb tbody tr { transition: background-color .14s var(--ease-soft); }
 .hc-nr { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); margin-top: 5px; }
 .hc-nr em { font-style: normal; font-size: 11px; color: var(--text-4); }
 
-.hc-side { display: flex; align-items: center; gap: 6px; }
-.hc-go { display: grid; place-items: center; width: 20px; color: var(--text-4); }
+/* 行尾的编辑 / 删除：平时压暗，鼠标落到卡片上才亮起来，免得抢了数据的注意力 */
+.hc-acts { display: flex; align-items: center; gap: 4px; }
+.hc-ib {
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--card);
+  color: var(--text-3); cursor: pointer;
+  transition: color .15s ease, background .15s ease, border-color .15s ease;
+}
+.hc-ib:hover { color: var(--brand); background: var(--brand-weak); border-color: var(--brand-line); }
+.hc-ib.del:hover { color: var(--danger); background: var(--danger-weak); border-color: var(--danger-line); }
+.hc-ib:active { transform: translateY(.5px); }
 
 .hc-off {
   display: flex; align-items: center; gap: 8px; min-width: 0;
@@ -5177,14 +5186,14 @@ table.tb tbody tr { transition: background-color .14s var(--ease-soft); }
 @keyframes hc-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
 
 @media (max-width: 1080px) {
-  .hc { grid-template-columns: 200px minmax(0, 1fr); }
-  .hc-side { grid-column: 1 / -1; justify-content: flex-end; }
+  .hc { grid-template-columns: 200px minmax(0, 1fr) auto; }
   .hc-cols { gap: 14px; }
 }
 @media (max-width: 760px) {
   .hc { grid-template-columns: 1fr; gap: 12px; padding: 13px; }
   .hc-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-  .hc-side { display: none; }
+  .hc-acts { grid-column: 1; justify-content: flex-end; }
+  .hc-ib { opacity: .8; }
   .hc-fgrid { grid-template-columns: 1fr; }
   .hc-off { flex-wrap: wrap; }
 }
