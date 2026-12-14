@@ -92,6 +92,7 @@ func main() {
 		pubIPCached()
 	}()
 	go warmOverview()
+	warmHostCards()
 
 	mux := http.NewServeMux()
 	registerAuthRoutes(mux)
@@ -433,6 +434,8 @@ func registerAPI(mux *http.ServeMux) {
 	h("/api/host", apiHostState)
 	h("/api/host/select", apiHostSelect)
 	h("/api/host/reconnect", apiHostReconnect)
+	// 客户端首页的「我的主机」：一次拿回每台的实时概况，不切换当前数据源
+	h("/api/hosts/overview", apiHostsOverview)
 
 	h("/api/about", apiAbout)
 }

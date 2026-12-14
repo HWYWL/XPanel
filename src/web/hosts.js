@@ -1,0 +1,341 @@
+/* XPanel · 我的主机（客户端的第一屏）
+   一台机器一行：名字、地址、CPU / 内存 / 磁盘 / 网络速率，5 秒刷新一次。
+   点某一行就把数据源切到那台机器、进它的面板；面板顶栏有「我的主机」可以退回来。
+
+   刷新只重画 #hcList 里的卡片，绝不整页重画 —— 添加主机的表单在列表外面，
+   一旦跟着一起重画，正在输入的地址/密码每 5 秒被清空一次，这就是之前
+   「首页一直在刷新、填不进 SSH 信息」的根因。 */
+'use strict';
+
+const HC = { list: [], at: 0, busy: false };
+
+function hcClientMode() { return SRC.local_ok === false; }
+
+function hcBar(p, warn, danger) {
+  const lv = levelOf(p, warn || 70, danger || 88);
+  return `<span class="hc-bar lv-${lv}"><i style="width:${Math.max(0, Math.min(100, p || 0)).toFixed(1)}%"></i></span>`;
+}
+
+function hcColor(lv) {
+  return lv === 'danger' ? 'var(--danger)' : lv === 'warn' ? 'var(--warn)' : 'var(--brand)';
+}
+
+// 一行的内容部分（名字那栏单独画，免得刷新时头像和当前标记跟着闪）
+function hcBody(h) {
+  if (!h.online) {
+    const err = (h.err || '连接失败').replace(/\s+/g, ' ').trim();
+    return `<div class="hc-off" title="${esc(err)}">
+      ${ico('alert', 14)}<span>连不上：${esc(err.length > 96 ? err.slice(0, 96) + '…' : err)}</span>
+      <button class="btn btn-sm" data-act="hc-retry" data-id="${esc(h.id)}">重试</button>
+    </div>`;
+  }
+  const cpu = Number(h.cpu || 0);
+  const mem = Number(h.mem_pct || 0);
+  const disks = (h.disks || []).slice(0, 2);
+  const worst = disks.reduce((a, b) => (b.percent > a.percent ? b : a), { percent: 0 });
+
+  const diskBlock = disks.length
+    ? disks.map((d) => `<div class="hc-disk">
+        <span class="hc-dm mono">${esc(d.mount)}</span>
+        ${hcBar(d.percent)}
+        <span class="hc-dv">${fmtBytes(d.used)} / ${fmtBytes(d.total)}</span>
+      </div>`).join('')
+    : '<div class="hc-cf">没有可读的挂载点</div>';
+
+  return `<div class="hc-cols">
+    <div class="hc-col">
+      <div class="hc-ch"><span>CPU</span><b style="color:${hcColor(levelOf(cpu))}">${cpu.toFixed(0)}%</b></div>
+      ${hcBar(cpu)}
+      <div class="hc-cf">${h.load ? '负载 ' + esc(h.load) : ''}</div>
+    </div>
+    <div class="hc-col">
+      <div class="hc-ch"><span>内存</span><b style="color:${hcColor(levelOf(mem))}">${mem.toFixed(0)}%</b></div>
+      ${hcBar(mem)}
+      <div class="hc-cf">${fmtBytes(h.mem_used)} / ${fmtBytes(h.mem_total)}</div>
+    </div>
+    <div class="hc-col hc-col-disk">
+      <div class="hc-ch"><span>磁盘</span><b style="color:${hcColor(levelOf(worst.percent))}">${worst.percent.toFixed(0)}%</b>
+        ${h.mounts > 1 ? `<em class="hc-mounts">${h.mounts} 个挂载点</em>` : ''}</div>
+      ${diskBlock}
+    </div>
+    <div class="hc-col">
+      <div class="hc-ch"><span>网络</span></div>
+      <div class="hc-nr"><em class="down">↓</em>${fmtRate(h.rx)}</div>
+      <div class="hc-nr"><em class="up">↑</em>${fmtRate(h.tx)}</div>
+    </div>
+  </div>
+  <div class="hc-side">
+    <button class="hc-btn" data-act="hc-open-page" data-page="term" data-id="${esc(h.id)}" title="SSH 终端">${ico('terminal', 14)}</button>
+    <button class="hc-btn" data-act="hc-open-page" data-page="disk" data-id="${esc(h.id)}" title="硬盘存储">${ico('disk', 14)}</button>
+    <span class="hc-go">${ico('right', 14)}</span>
+  </div>`;
+}
+
+function hcRowClass(h) {
+  return 'hc' + (h.online ? '' : ' off') + (h.current ? ' cur' : '');
+}
+
+function hcRowInner(h) {
+  const av = esc((h.name || '?').trim().charAt(0).toUpperCase() || '?');
+  return `<div class="hc-lead">
+      <span class="hc-av">${av}</span>
+      <span class="hc-id">
+        <b class="hc-name">${esc(h.name)}</b>
+        <em class="hc-addr mono">${esc(h.addr)}${h.user && h.kind !== 'local' ? ' · ' + esc(h.user) : ''}${h.current ? '<span class="chip ok hc-cur">当前</span>' : ''}</em>
+      </span>
+    </div>
+    ${hcBody(h)}`;
+}
+
+function hcEmpty() {
+  return `<div class="card hc-empty">
+    <div class="row">${ico('terminal', 16)}<b>还没有主机</b></div>
+    <div class="tiny muted" style="margin:10px 0 16px;line-height:1.95">
+      填一台 Linux 服务器的 SSH 账号就能开始 —— 那台机器上不用装任何东西，开着
+      <span class="mono">sshd</span> 就行。凭据只存在这台电脑上。
+    </div>
+    <button class="btn btn-primary" data-act="hc-add">添加第一台主机</button>
+  </div>`;
+}
+
+function hcFormHTML() {
+  return `<form class="card hc-form" id="hcForm" hidden>
+    <div class="row" style="justify-content:space-between">
+      <b>添加主机</b>
+      <button type="button" class="btn btn-sm" data-act="hc-cancel">收起</button>
+    </div>
+    <div class="hc-fgrid">
+      <label class="hc-f"><span>名称（可留空）</span>
+        <input class="inp" id="hcName" placeholder="如 家里的 NAS" autocomplete="off"></label>
+      <label class="hc-f"><span>地址</span>
+        <input class="inp" id="hcAddr" placeholder="192.168.1.10 或 10.0.0.5:2222" autocomplete="off" required></label>
+      <label class="hc-f hc-f-narrow"><span>端口</span>
+        <input class="inp" id="hcPort" placeholder="22" inputmode="numeric" autocomplete="off"></label>
+      <label class="hc-f"><span>用户名</span>
+        <input class="inp" id="hcUser" placeholder="root" autocomplete="off" required></label>
+      <label class="hc-f"><span>密码</span>
+        <input class="inp" id="hcPass" type="password" placeholder="登录密码" autocomplete="new-password"></label>
+    </div>
+    <label class="hc-key"><input type="checkbox" id="hcUseKey"> 用私钥登录（不填密码）</label>
+    <div class="hc-fgrid" id="hcKeyBox" hidden>
+      <label class="hc-f"><span>私钥路径</span>
+        <input class="inp" id="hcKeyPath" placeholder="C:\\Users\\me\\.ssh\\id_rsa" autocomplete="off"></label>
+      <label class="hc-f"><span>私钥口令（没有可留空）</span>
+        <input class="inp" id="hcPhrase" type="password" autocomplete="new-password"></label>
+    </div>
+    <div class="row" style="gap:10px;margin-top:14px">
+      <button class="btn btn-primary" type="submit" id="hcGo">连接</button>
+      <span class="tiny muted" id="hcTip"></span>
+    </div>
+  </form>`;
+}
+
+function hcPaint(view) {
+  const list = view.querySelector('#hcList');
+  const sub = view.querySelector('#hcSub');
+  if (!list) return;
+  const hosts = HC.list || [];
+  const online = hosts.filter((h) => h.online).length;
+
+  if (sub) {
+    sub.textContent = hosts.length
+      ? `${online} / ${hosts.length} 台在线 · ${new Date(HC.at * 1000).toLocaleTimeString('zh-CN', { hour12: false })} 更新`
+      : '还没有添加主机';
+  }
+  if (!hosts.length) {
+    // 表单已经展开时不再重复给「添加第一台主机」的卡片
+    const form = view.querySelector('#hcForm');
+    list.innerHTML = (form && !form.hidden) ? '' : hcEmpty();
+    return;
+  }
+  // 首屏垫的骨架条要在这里清掉，否则它们会一直挂在列表下面当两块空白
+  Array.prototype.forEach.call(list.querySelectorAll('.hc-skel'), (el) => el.remove());
+
+  // 以 id 为键就地更新：整块重画会让这一行每 5 秒闪一下，滚动位置也会跳
+  const seen = new Set();
+  hosts.forEach((h, i) => {
+    let el = list.querySelector(`.hc[data-id="${h.id}"]`);
+    if (!el) {
+      el = document.createElement('div');
+      el.dataset.id = h.id;
+      el.dataset.act = 'hc-open';
+      el.setAttribute('role', 'button');
+      el.setAttribute('tabindex', '0');
+    }
+    el.className = hcRowClass(h);
+    el.innerHTML = hcRowInner(h);
+    if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
+    seen.add(h.id);
+  });
+  Array.prototype.forEach.call(list.querySelectorAll('.hc'), (el) => {
+    if (!seen.has(el.dataset.id)) el.remove();
+  });
+}
+
+async function hcRefresh(view, first) {
+  if (HC.busy) return;
+  HC.busy = true;
+  try {
+    const d = await api('/api/hosts/overview');
+    if (view.dataset.page !== 'hosts') return;
+    HC.list = d.hosts || [];
+    HC.at = d.at || Math.floor(Date.now() / 1000);
+    hcPaint(view);
+  } catch (e) {
+    if (first) {
+      const list = view.querySelector('#hcList');
+      if (list) list.innerHTML = `<div class="card"><div class="row">${ico('alert', 16)}<b>读取主机列表失败</b></div>
+        <div class="tiny muted" style="margin-top:8px">${esc(e.message)}</div></div>`;
+    }
+  } finally {
+    HC.busy = false;
+  }
+}
+
+/* 保存并进入：先存主机，再切数据源，最后整页重载（各页缓存与采样基线都是上一台的，重载最干净） */
+async function hcConnect(view) {
+  const el = (s) => view.querySelector(s);
+  const tip = (m) => { const t = el('#hcTip'); if (t) t.textContent = m; };
+  const btn = el('#hcGo');
+  if (!btn || btn.disabled) return;
+
+  const raw = (el('#hcAddr').value || '').trim();
+  const user = (el('#hcUser').value || '').trim();
+  if (!raw) { tip('先填服务器地址'); el('#hcAddr').focus(); return; }
+  if (!user) { tip('还要填用户名'); el('#hcUser').focus(); return; }
+
+  let host = raw;
+  let port = parseInt((el('#hcPort').value || '').trim(), 10) || 22;
+  const m = raw.match(/^\[(.+)\]:(\d+)$/) || raw.match(/^([^:]+):(\d+)$/);
+  if (m) { host = m[1]; port = parseInt(m[2], 10); }
+
+  const useKey = el('#hcUseKey').checked;
+  const keyPath = (el('#hcKeyPath').value || '').trim();
+  if (useKey && !keyPath) { tip('填一下私钥路径'); el('#hcKeyPath').focus(); return; }
+  const pass = el('#hcPass').value;
+
+  const name = (el('#hcName').value || '').trim() || user + '@' + host;
+  const body = { name, host, port, user, auth: useKey ? 'key' : 'password' };
+  if (useKey) { body.key_path = keyPath; body.passphrase = el('#hcPhrase').value; } else { body.password = pass; }
+
+  btn.disabled = true;
+  tip('正在连接 ' + host + '…');
+  let saved;
+  try {
+    saved = await api('/api/ssh/host/save', { method: 'POST', body: JSON.stringify(body) });
+  } catch (err) {
+    btn.disabled = false;
+    tip('保存失败：' + err.message);
+    return;
+  }
+  try {
+    await api('/api/host/select', { method: 'POST', body: JSON.stringify({ id: saved.id }) });
+  } catch (err) {
+    btn.disabled = false;
+    // 主机已经存下了，只是这次没连上：卡片会以「连不上」出现，可以点重试
+    tip('保存了，但连不上：' + err.message);
+    await hcRefresh(view, false);
+    return;
+  }
+  location.hash = '#/home';
+  location.reload();
+}
+
+/* ---------------- 页面 ---------------- */
+PAGES.hosts = async (view) => {
+  view.innerHTML = `<div class="sf-bar">
+    <div class="sf-host"><span class="sf-name" style="font-size:15px">我的主机</span>
+      <span class="sf-11" id="hcSub">正在读取…</span></div>
+    <div class="sf-acts">
+      <button class="btn btn-sm" data-act="hc-refresh">${ico('refresh', 13)}刷新</button>
+      <button class="btn btn-primary btn-sm" data-act="hc-add">${ico('terminal', 13)}添加主机</button>
+    </div>
+  </div>
+  ${hcFormHTML()}
+  <div class="hc-list" id="hcList"><div class="hc-skel"></div><div class="hc-skel"></div></div>`;
+
+  const form = view.querySelector('#hcForm');
+  form.addEventListener('submit', (ev) => { ev.preventDefault(); hcConnect(view); });
+  view.querySelector('#hcUseKey').addEventListener('change', (ev) => {
+    view.querySelector('#hcKeyBox').hidden = !ev.target.checked;
+    view.querySelector('#hcPass').disabled = ev.target.checked;
+    if (ev.target.checked) view.querySelector('#hcKeyPath').focus();
+  });
+
+  await hcRefresh(view, true);
+  // 首次进来且一台主机都没有：直接把表单打开，省得再点一次
+  if (!HC.list.length) hcShowForm(view, true);
+
+  pollStart('hosts', 5000, () => {
+    if (view.dataset.page === 'hosts') hcRefresh(view, false);
+  });
+};
+
+function hcShowForm(view, show) {
+  const f = view.querySelector('#hcForm');
+  if (!f) return;
+  f.hidden = !show;
+  if (show) {
+    const empty = view.querySelector('#hcList .hc-empty');
+    if (empty) empty.remove(); // 表单就在下面，空态卡片只会让人多点一次
+    const a = view.querySelector('#hcAddr');
+    if (a) a.focus();
+  }
+}
+
+/* ---------------- 交互 ---------------- */
+async function hcOpen(id, page, btn) {
+  if (!id) return;
+  if (btn) btn.disabled = true;
+  try {
+    await api('/api/host/select', { method: 'POST', body: JSON.stringify({ id }) });
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    toast('连不上：' + err.message, 4600);
+    return;
+  }
+  location.hash = '#/' + (page || 'home');
+  location.reload();
+}
+
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('[data-act]');
+  if (!t) return;
+  const act = t.dataset.act;
+
+  if (act === 'hc-add') {
+    const view = $('#view');
+    hcShowForm(view, true);
+    return;
+  }
+  if (act === 'hc-cancel') {
+    hcShowForm($('#view'), false);
+    return;
+  }
+  if (act === 'hc-refresh') {
+    const view = $('#view');
+    if (view.dataset.page === 'hosts') hcRefresh(view, false);
+    return;
+  }
+  if (act === 'hc-open') {
+    hcOpen(t.dataset.id, 'home', t);
+    return;
+  }
+  if (act === 'hc-open-page') {
+    hcOpen(t.dataset.id, t.dataset.page, t);
+    return;
+  }
+  if (act === 'hc-retry') {
+    t.disabled = true;
+    try {
+      await api('/api/host/select', { method: 'POST', body: JSON.stringify({ id: t.dataset.id }) });
+      location.hash = '#/home';
+      location.reload();
+    } catch (err) {
+      t.disabled = false;
+      toast('还是连不上：' + err.message, 4600);
+      const view = $('#view');
+      if (view.dataset.page === 'hosts') await hcRefresh(view, false);
+    }
+  }
+});

@@ -313,7 +313,12 @@ func expandHome(p string) string {
 }
 
 // sshDial 建立连接，超时 10 秒（握手 + 认证）
-func sshDial(h SshHost) (*ssh.Client, error) {
+func sshDial(h SshHost) (*ssh.Client, error) { return sshDialOpt(h, true) }
+
+// sshDialOpt 同 sshDial，但可以不要「记一笔最后使用时间」。
+// 首页的主机卡片会定时探活每一台远端主机，那是后台轮询、不代表用户在用，
+// 每探一次就落盘一次既没必要，也会把主机列表的顺序搅乱。
+func sshDialOpt(h SshHost, markUsed bool) (*ssh.Client, error) {
 	auths, err := sshAuth(h)
 	if err != nil {
 		return nil, err
@@ -344,7 +349,9 @@ func sshDial(h SshHost) (*ssh.Client, error) {
 		conn.Close()
 		return nil, friendSSHError(h, err)
 	}
-	sshHostMarkUsed(h.ID)
+	if markUsed {
+		sshHostMarkUsed(h.ID)
+	}
 	return ssh.NewClient(c, chans, reqs), nil
 }
 

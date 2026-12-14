@@ -31,6 +31,7 @@ const ICO = {
   stop: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
   restart: '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v6h6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
+  left: '<path d="m15 18-6-6 6-6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   up: '<path d="m18 15-6-6-6 6"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -138,7 +139,12 @@ function authGuard() {
 }
 
 const NAV = [
-  { group: '', items: [{ id: 'home', name: '首页', ico: 'home' }] },
+  // clientOnly：只有桌面客户端（Windows / macOS）才显示——服务器形态下「本机」就是面板自己，
+  // 不需要主机列表；客户端形态下本机读不到数据，第一件事永远是选一台远端主机。
+  { group: '', items: [
+    { id: 'hosts', name: '我的主机', ico: 'grid', clientOnly: true },
+    { id: 'home', name: '首页', ico: 'home' },
+  ] },
   { group: '看护', items: [
     { id: 'checkup', name: '一键体检', ico: 'checkup' },
     { id: 'security', name: '威胁防护', ico: 'shield' },
@@ -194,23 +200,32 @@ let sheetOpen = false;
 
 function renderNav() {
   const hidden = new Set((S.settings && S.settings.nav_hidden) || []);
+  const client = SRC.local_ok === false;
   $('#nav').innerHTML = NAV.map((g) => {
     // 首页 / 软件设置 / 关于固定显示，其余可以在「软件设置 → 页面显示」里勾掉
-    const items = g.items.filter((i) => !hidden.has(i.id) || ['home', 'settings', 'about'].includes(i.id));
+    const items = g.items.filter((i) => {
+      if (i.clientOnly && !client) return false;
+      // 客户端还没选主机时没有「当前主机」可看，留个点了会弹回来的入口只会让人困惑
+      if (i.id === 'home' && client && !SRC.remote) return false;
+      return !hidden.has(i.id) || ['home', 'settings', 'about'].includes(i.id);
+    });
     if (!items.length) return '';
     return (g.group ? `<div class="nav-group-title">${g.group}</div>` : '') + items.map((i) => `
       <div class="nav-item ${S.page === i.id ? 'active' : ''}" data-act="nav" data-page="${i.id}">
         <span class="nav-ico">${ico(i.ico)}</span>
-        <span class="nav-name">${i.name}</span>
+        <span class="nav-name">${i.id === 'home' && client ? '当前主机' : i.name}</span>
         ${i.id === 'notify' && S.unread ? `<span class="nav-badge">${S.unread}</span>` : ''}
       </div>`).join('');
   }).join('');
 
   // 移动端底部：4 个常用页 + 「更多」抽屉。当前页不在这 4 个里时，高亮落在「更多」上，
   // 这样不管跳到哪个页面，底部都有一处能说明"你现在在哪"。
-  // 手机上只放 4 个常用页，其余进「更多」
-  const MAIN_TAB = [['home', '首页', 'home'], ['checkup', '体检', 'checkup'], ['cleanup', '清理', 'trash'],
-    ['docker', '容器', 'docker'], ['term', '终端', 'terminal']].slice(0, 4);
+  // 手机上只放 4 个常用页，其余进「更多」。客户端形态把「我的主机」放第一位——
+  // 那是它的入口页，没理由藏在抽屉里。
+  const MAIN_TAB = (SRC.local_ok === false
+    ? [['hosts', '主机', 'grid'], ['home', '当前', 'home'], ['checkup', '体检', 'checkup'], ['term', '终端', 'terminal']]
+    : [['home', '首页', 'home'], ['checkup', '体检', 'checkup'], ['cleanup', '清理', 'trash'], ['docker', '容器', 'docker'], ['term', '终端', 'terminal']]
+  ).slice(0, 4);
   const inMainTab = MAIN_TAB.some(([id]) => id === S.page);
   $('#mtab').innerHTML = MAIN_TAB
     .map(([id, name, ic]) => `<a class="${S.page === id ? 'active' : ''}" data-act="nav" data-page="${id}">${ico(ic, 18)}<span>${name}</span></a>`).join('') +
@@ -226,7 +241,10 @@ function moreSheetHTML() {
   const hidden = new Set((S.settings && S.settings.nav_hidden) || []);
   const groups = NAV.map((g) => ({
     title: g.group,
-    items: g.items.filter((i) => !hidden.has(i.id) || ['home', 'settings', 'about'].includes(i.id)),
+    items: g.items.filter((i) => {
+      if (i.clientOnly && SRC.local_ok !== false) return false;
+      return !hidden.has(i.id) || ['home', 'settings', 'about'].includes(i.id);
+    }),
   })).filter((g) => g.items.length);
   const total = groups.reduce((n, g) => n + g.items.length, 0);
 
@@ -431,6 +449,15 @@ async function render(forceAnim) {
   clearInterval(S.timer);
   S.timer = null;
   pollStopAll();
+  // 客户端形态下「本机」没有可读数据，首页只能是「我的主机」：
+  // 没有选主机时打开 #/home 直接落到主机列表，免得停在一屏无从下手的空页面。
+  if (S.page === 'home' && SRC.local_ok === false && !SRC.remote) {
+    S.page = 'hosts';
+  }
+  // 客户端的第一屏没有 hash 时补上 #/hosts，刷新 / 前进后退的行为才和地址栏一致
+  if (S.page === 'hosts' && !location.hash) {
+    try { history.replaceState(null, '', '#/hosts'); } catch (e) { /* 老 webview 忽略 */ }
+  }
   const page = S.page;
   S.hash = location.hash;   // 记下这一趟画的是哪个 hash，hashchange 用它判断「只换了 tab」
   const view = $('#view');
@@ -549,6 +576,9 @@ const kvRow = (k, v) => `<div class="kv"><span class="k">${esc(k)}</span><span c
 const PAGES = {};
 
 PAGES.home = async (view) => {
+  // 兜底：客户端形态还没选主机时不该走到这里（render() 已经改道），
+  // 万一被直接调用，也别停在一屏读不到数据的页面上。
+  if (SRC.local_ok === false && !SRC.remote) { go('hosts'); return; }
   let busy = false;
   const load = async () => {
     const d = await api('/api/overview');
@@ -570,78 +600,6 @@ PAGES.home = async (view) => {
   });
 };
 
-// 桌面客户端第一次打开的首屏：直接把「连服务器」摆出来。
-// 陌生人拿到安装包 → 双击 → 浏览器打开 → 填三个框 → 就是一台机器的面板。
-// 目标机上什么都不用装，只要开着 sshd。
-function renderConnect(view) {
-  view.innerHTML = `<div class="card" style="max-width:640px;margin:0 auto">
-    <div class="row">${ico('terminal', 16)}<b>连接一台 Linux 服务器</b></div>
-    <div class="tiny muted" style="margin:10px 0 18px;line-height:1.95">
-      填 SSH 账号即可 —— 目标机不用安装任何东西，开着 <span class="mono">sshd</span> 就行。<br>
-      凭据只保存在这台电脑上，不会上传到任何地方。
-    </div>
-    <div style="display:flex;flex-direction:column;gap:10px">
-      <input class="inp" id="cnAddr" placeholder="服务器地址，如 192.168.1.10 或 10.0.0.5:2222" autocomplete="off">
-      <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <input class="inp" id="cnUser" placeholder="用户名，如 root" style="flex:1;min-width:150px" autocomplete="off">
-        <input class="inp" id="cnPass" type="password" placeholder="密码" style="flex:1;min-width:150px" autocomplete="off">
-      </div>
-      <div class="row" style="gap:10px;margin-top:2px">
-        <button class="btn btn-primary" id="cnGo">连接</button>
-        <span class="tiny muted" id="cnTip"></span>
-      </div>
-      <div class="tiny muted">要用密钥登录或管理多台主机：先连上一台，再进「SSH 终端」添加。</div>
-    </div>
-  </div>`;
-
-  const el = (s) => view.querySelector(s);
-  const tip = (msg) => { el('#cnTip').textContent = msg; };
-
-  const go = async () => {
-    const btn = el('#cnGo');
-    if (btn.disabled) return;
-    const raw = el('#cnAddr').value.trim();
-    const user = el('#cnUser').value.trim();
-    const pass = el('#cnPass').value;
-    if (!raw) { tip('先填服务器地址'); el('#cnAddr').focus(); return; }
-    if (!user) { tip('还要填用户名'); el('#cnUser').focus(); return; }
-
-    let host = raw;
-    let port = 22;
-    const m = raw.match(/^\[(.+)\]:(\d+)$/) || raw.match(/^([^:]+):(\d+)$/);
-    if (m) { host = m[1]; port = parseInt(m[2], 10); }
-
-    btn.disabled = true;
-    tip('正在连接 ' + host + '…');
-    let saved;
-    try {
-      saved = await api('/api/ssh/host/save', {
-        method: 'POST',
-        body: JSON.stringify({ name: user + '@' + host, host, port, user, auth: 'password', password: pass }),
-      });
-    } catch (err) {
-      btn.disabled = false;
-      tip('保存失败：' + err.message);
-      return;
-    }
-    try {
-      await api('/api/host/select', { method: 'POST', body: JSON.stringify({ id: saved.id }) });
-    } catch (err) {
-      btn.disabled = false;
-      // 主机已经存下了，只是这次没连上；下次可以在数据源里直接选它
-      tip('连不上：' + err.message);
-      return;
-    }
-    location.reload();
-  };
-
-  el('#cnGo').addEventListener('click', go);
-  ['#cnAddr', '#cnUser', '#cnPass'].forEach((s) => {
-    el(s).addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
-  });
-  el('#cnAddr').focus();
-}
-
 // 非 Linux 平台选「本机」时的说明页：把定位说清楚，别让人对着满屏 0 猜是不是坏了。
 // area 为空表示首页，非空表示某个具体页面（「硬盘存储 需要一台 Linux 主机」）。
 function renderNeedHost(view, area) {
@@ -662,15 +620,9 @@ function renderNeedHost(view, area) {
 }
 
 function renderHome(view, d) {
-  // Windows / macOS 上选「本机」是没有意义的：采集全照 Linux 的 /proc、/sys 写，
-  // 硬画出来就是满屏 0 和 null（还会把前端带崩）。这里直接换成说明页。
-  if (!SRC.remote && SRC.local_ok === false) {
-    // 一台主机都没有时，直接给连接表单；已经有主机才显示「换一台」的说明页
-    const hasHost = (SRC.hosts || []).some((x) => x.kind !== 'local');
-    if (hasHost) renderNeedHost(view, '');
-    else renderConnect(view);
-    return;
-  }
+  // Windows / macOS 上「本机」没有可读数据：这种情况应当由 render() 改道到「我的主机」，
+  // 走到这里说明状态刚变过（比如刚把数据源切回本机），再改一次道即可。
+  if (!SRC.remote && SRC.local_ok === false) { go('hosts'); return; }
   const h = d.host;
   const mem = d.mem;
   const cpu = d.cpu;
@@ -746,9 +698,11 @@ function renderHome(view, d) {
   const aiOn = !!(stSet.ai && stSet.ai.enabled);
   const scAttr = (stSet.screen_open === 'embed') ? '' : 'target="_blank" rel="noopener"';
   const topActs = [
+    // 客户端里这一屏是「某台主机的面板」，得有一条路退回主机列表
+    SRC.local_ok === false ? `<button class="sf-btn" data-act="nav" data-page="hosts">${ico('left', 14)}我的主机</button>` : '',
     scOn ? `<a class="sf-btn" href="#/screen" ${scAttr}>${ico('gauge', 14)}监控大屏</a>` : '',
     aiOn ? `<button class="sf-btn" data-act="askai">${ico('spark', 14)}问 AI</button>` : '',
-  ].join(' ');
+  ].filter(Boolean).join(' ');
 
   view.innerHTML = `
   ${barHeader({ name: h.hostname, sub: `${h.os} · 内核 ${h.kernel} · 已运行 ${h.uptime}` }, topActs)}
@@ -933,6 +887,8 @@ function paintSrc() {
   const fsnm = $('#fsSrcName');
   if (fsnm) fsnm.textContent = srcLabel();
   if (chip) {
+    // 客户端还没选主机时，「本机」不是可用的数据源，别让角标假装它是
+    chip.style.display = (SRC.local_ok === false && !SRC.remote) ? 'none' : '';
     chip.classList.toggle('remote', !!SRC.remote);
     chip.classList.toggle('bad', !SRC.ok);
     chip.title = SRC.remote
@@ -965,9 +921,9 @@ function paintSrc() {
     return;
   }
   if (SRC.local_ok === false) {
-    // 一台主机都没有时，首屏已经是连接表单，横幅再喊一次只会显得重复；先不显示。
+    // 还没选远端主机时，首屏就是「我的主机」，横幅再喊一次只会显得重复。
     const hasHost = (SRC.hosts || []).some((x) => x.kind !== 'local');
-    if (!hasHost) {
+    if (!hasHost || !SRC.remote) {
       bn.hidden = true;
       bn.innerHTML = '';
       delete bn.dataset.act;
@@ -1016,7 +972,7 @@ function srcPickDialog() {
       ${h.id === cur ? '<span class="chip ok">当前</span>' : ''}
     </button>`;
   }).join('');
-  const empty = `<div class="empty" style="line-height:1.9">还没连过任何主机。<br>在首页填地址、用户名、密码就能直接连上。</div>`;
+  const empty = `<div class="empty" style="line-height:1.9">还没连过任何主机。<br>在「我的主机」里填地址、用户名、密码就能直接连上。</div>`;
   root.innerHTML = `<div class="mask"><div class="modal src-modal">
     <div class="modal-h">选择数据源</div>
     <div class="modal-b">

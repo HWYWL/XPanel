@@ -172,9 +172,9 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (act === 'src-connect') {
-    // 主机簿是空的：先回首页（那里有连接表单），再重载一次拿到干净状态
+    // 主机簿是空的：去「我的主机」，那里的表单会自动展开
     $('#modalRoot').innerHTML = '';
-    location.hash = '#/home';
+    location.hash = '#/hosts';
     location.reload();
     return;
   }
@@ -478,7 +478,7 @@ async function boot() {
     S.settings = s.settings;
     $('#ver').textContent = 'v' + s.version;
   } catch (e) { /* 首次启动可能还没有设置 */ }
-  S.page = pageFromHash();
+  S.page = (!location.hash && SRC.local_ok === false) ? 'hosts' : pageFromHash();
   const au = $('#acctUser');
   if (au && AUTH && AUTH.user) au.textContent = AUTH.user;
   // 客户端模式没有账号体系（只监听本机、不需要登录），退出按钮留着只会让人困惑。
