@@ -36,33 +36,60 @@ DEVECO_SDK_HOME="$DEVECO_HOME/sdk" \
 > `tls_g` 编成普通变量，动态加载才过得去。细节和另外两个坑见
 > `docs/design/flow-platform.md` 的「鸿蒙客户端」一节。
 
-## 安装
+## 签名与安装
 
-未签名 HAP 不能直接装（`hdc install` 会报 `9568320 no signature file`）。两种方式：
+未签名 HAP 不能直接装（`hdc install` 会报 `9568320 no signature file`）。
 
-- 用 DevEco Studio 打开 `harmony/`，在 *Project Structure → Signing Configs* 勾选自动签名，
-  连上设备后直接 Run；
-- 或用本机 HoKit 的签名材料在命令行签（`hdc install` 只认已签名的 HAP）：
+### 证书材料
 
-  ```bash
-  # 包名在 harmony/AppScope/app.json5 的 bundleName，profile 文件名跟着它走
-  HOOKIT="D:/Program Files/HoKit/resources/assets/tools"
-  PROFILE="$APPDATA/ho-kit/signing/provisions/com.yi.panel_*.p7b"
-  "$HOOKIT/jre/bin/java.exe" -jar "$HOOKIT/sign/libs/hap-sign-tool.jar" sign-app \
-    -keyAlias hokit -keyPwd hokit9527 -keystorePwd hokit9527 \
-    -signCode 1 -signAlg SHA256withECDSA -mode localSign \
-    -appCertFile "$APPDATA/ho-kit/signing/certs/hokit_debug_*.cer" \
-    -profileFile $PROFILE -keystoreFile "$HOOKIT/sign/store/ho-kit.p12" \
-    -inFile entry-default-unsigned.hap -outFile entry-default-signed.hap
-  hdc install -r entry-default-signed.hap
-  ```
+在 `F:/OpenHarmony/Key/XPanel/`（**不进仓库**）：
 
-  注意 profile 是**按包名 + 设备**绑的：`com.yi.panel_*.p7b` 里同时写着 bundle-name
-  和允许调试安装的设备 UDID。换设备、或者**改包名**，旧的 profile 都不能用了 ——
-  `hap-sign-tool` 本身不校验，签得出来，但装的时候设备会报
-  `verify signature failed`（9568329）。这两种情况都得在 HoKit 里对新的 HAP
-  做一次「应用重签名」，它会按包名向云端重新申请一份 profile 并缓存到
-  `%APPDATA%/ho-kit/signing/provisions/`，之后命令行就能继续用。
+| 文件 | 用途 |
+|---|---|
+| `Dev/HelloJson.p12` | 私钥库，alias `hellojson`，调试与发布共用 |
+| `Dev/HelloJsonDev.cer` | 调试证书 |
+| `Dev/XPanelDevDebug.p7b` | 调试 profile，`bundle-name = com.yi.panel`，绑 5 台设备 UDID |
+| `Release/HelloJson.cer` | 发布证书 |
+| `Release/XPanelRelease.p7b` | 发布 profile，`bundle-name = com.yi.panel`，不绑设备 |
+
+profile 是华为云端按**包名 +（调试时）设备**签发的。改包名、或换一台没登记的设备，
+旧 profile 就作废：`hap-sign-tool` 本身不校验，签得出来，但装的时候设备会报
+`verify signature failed`（9568329）。这种情况只能去 AGC 重新申请一份。
+
+### 方式一：DevEco Studio（推荐，Run 即装）
+
+打开 `harmony/`（不是仓库根目录），*File → Project Structure → Signing Configs*
+填上面那套材料，连上设备直接 Run。
+
+`build-profile.json5` 的 `signingConfigs` 里，**密码必须是 DevEco 加密后的密文**
+（形如 `00000022` + 96 位十六进制）。写明文会被 hvigor 直接拒绝：
+
+```
+00303116 The length of the storePassword or keyPassword field ... is less than 32
+```
+
+还有一点容易踩：**密文跟 `storeFile` 的绝对路径绑定**。把 p12 挪个位置、或者拿别的
+工程里的密文来复用，就会变成 `00308018 Unknown Error`——看着像密码错，其实是解不开。
+换路径就得在 IDE 里重新填一次密码。
+
+这个文件里有本机绝对路径和密文，**不要提交**（本地用
+`git update-index --skip-worktree harmony/build-profile.json5` 挡住）。
+
+### 方式二：命令行（CI / 脚本）
+
+```bash
+KEY="F:/OpenHarmony/Key/XPanel/Dev"
+java -jar "<DevEco>/tools/hvigor/../sign/libs/hap-sign-tool.jar" sign-app \
+  -keyAlias hellojson -keyPwd 'whfR>;O4K@-CkUMdI=' -keystorePwd 'whfR>;O4K@-CkUMdI=' \
+  -signCode 1 -signAlg SHA256withECDSA -mode localSign \
+  -appCertFile "$KEY/HelloJsonDev.cer" -profileFile "$KEY/XPanelDevDebug.p7b" \
+  -keystoreFile "$KEY/HelloJson.p12" \
+  -inFile entry-default-unsigned.hap -outFile entry-default-signed.hap
+hdc install -r entry-default-signed.hap
+```
+
+发布包把 `Dev` 换成 `Release`、证书换 `HelloJson.cer`、profile 换 `XPanelRelease.p7b`，
+`-signCode` 改 0。
 
 装好后**打开就是面板**，不需要填任何地址：Go 服务在应用进程里起来，绑 `127.0.0.1`
 的随机端口，Web 组件加载它。数据（认证、设置、主机列表、历史）存在应用沙箱里。
