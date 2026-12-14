@@ -14,6 +14,7 @@ import (
 
 // 窗口图标兜底：正常情况下图标已经编进 exe 的资源里（src/rsrc_windows_*.syso，
 // 组 ID 3 —— Wails 就是按这个 ID 去读的），开发时 `go run` 没有资源，就用这张。
+//
 //go:embed web/assets/logo.png
 var appIconPNG []byte
 
