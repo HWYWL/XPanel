@@ -1,8 +1,9 @@
-// xpanel-logoicon：按一套几何参数现场画 logo，输出各种尺寸的 PNG、Windows .ico
-// 和一张对照预览图。这样 16px 的图标也是按几何重新算的，不是把 512 缩下去，
-// 小尺寸的描边、圆角不会糊成一团。
+//	xpanel-logoicon：按一套几何参数现场画 logo，输出各种尺寸的 PNG、Windows .ico
+//	和一张对照预览图。这样 16px 的图标也是按几何重新算的，不是把 512 缩下去，
+//	小尺寸的描边、圆角不会糊成一团。
 //
 //	go run . -out ../../src/web/assets -ico ../../packaging/windows/xpanel.ico
+//	go run . -ohos ../../harmony/AppScope/resources/base/media   # 鸿蒙图标
 //
 // 设计与 E:\GitHub\XTerm 的图标同族：深色圆角方片 + 双色 X + 底部一条状态条。
 // 差别在 XPanel 把自己的第三笔（底部条）拆成三段数据栅格，颜色走品牌蓝。
@@ -79,6 +80,10 @@ var (
 	x1a, x1b = pt{352, 308}, pt{672, 590} // 浅色一笔
 	x2a, x2b = pt{352, 590}, pt{672, 308} // 品牌蓝一笔
 
+	// zoom=1 是网页/窗口那版（四周留 100px）；鸿蒙桌面图标用铺满画布的放大版，
+	// 见 -ohos。-zoom 只影响采样坐标，几何常量本身不动。
+	zoom = 1.0
+
 	bars = []struct {
 		x, w, a float64
 	}{
@@ -115,6 +120,12 @@ func blueAt(x, y float64) rgba {
 
 // sample 返回 1024 坐标系上某点的最终颜色（已按图层合成）。
 func sample(x, y float64) rgba {
+	if zoom != 1 {
+		// 以画面中心为基准放大/缩小整套几何：鸿蒙桌面图标要铺满画布，
+		// 而默认那版四周留 100px 留白，不放大就比同屏其他图标小一圈。
+		x = canvas/2 + (x-canvas/2)/zoom
+		y = canvas/2 + (y-canvas/2)/zoom
+	}
 	var c rgba
 	if inRound(x, y, tileX, tileY, tileW, tileH, tileR) {
 		c = mix(colTileTop, colTileBot, (y-tileY)/tileH)
@@ -247,10 +258,11 @@ func sheet(path string) error {
 func main() {
 	out := flag.String("out", "", "PNG 输出目录（写 logo.png 与 logo-<n>.png）")
 	ico := flag.String("ico", "", "生成的 .ico 路径")
+	ohos := flag.String("ohos", "", "鸿蒙图标目录（写 app_icon.png 与 startIcon.png，1024×1024）")
 	prev := flag.String("preview", "", "尺寸对照预览图路径")
 	flag.Parse()
-	if *out == "" && *ico == "" && *prev == "" {
-		fmt.Fprintln(os.Stderr, "用法: go run . -out <dir> -ico <file.ico> -preview <file.png>")
+	if *out == "" && *ico == "" && *ohos == "" && *prev == "" {
+		fmt.Fprintln(os.Stderr, "用法: go run . -out <dir> -ico <file.ico> -ohos <dir> -preview <file.png>")
 		os.Exit(2)
 	}
 	cache := map[int][]byte{}
@@ -285,6 +297,28 @@ func main() {
 		}
 		if err := writeICO(*ico, imgs, order); err != nil {
 			log.Fatal(err)
+		}
+	}
+	if *ohos != "" {
+		if err := os.MkdirAll(*ohos, 0o755); err != nil {
+			log.Fatal(err)
+		}
+		// 桌面图标：铺满画布。鸿蒙会按系统模板再裁圆角，图里自带的那圈留白会让
+		// 图标比同屏其他应用小一圈，所以把 824 的方块放大到 1024（圆角一起变成
+		// 238，比例仍是 23%，和系统模板对得上）。
+		zoom = canvas / tileW
+		appIcon := encode(render(int(canvas)))
+		// 启动窗口图标走白底（$color:start_window_background = #FFFFFF），
+		// 保持原来那版四周留白的构图，方块不铺满才不显得发闷。
+		zoom = 1
+		startIcon := encode(render(int(canvas)))
+		for name, b := range map[string][]byte{
+			"app_icon.png":  appIcon,
+			"startIcon.png": startIcon,
+		} {
+			if err := os.WriteFile(filepath.Join(*ohos, name), b, 0o644); err != nil {
+				log.Fatal(err)
+			}
 		}
 	}
 	if *prev != "" {
