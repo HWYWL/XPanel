@@ -144,24 +144,37 @@ Windows 和 macOS 上「本机」没有可读数据，这是预期行为，不�
 - `[hidden]` 一定要配 `.src-banner[hidden] { display: none }`：`.src-banner` 的
   `display: flex` 会盖掉浏览器默认的 `[hidden]`，少了这条「本机」模式会多出一条空白白条
 
-## 鸿蒙客户端
+## 鸿蒙客户端（完整客户端，进程内带服务）
 
-`harmony/` 是 ArkTS 工程，不是同一份二进制的移植——鸿蒙应用沙箱只执行方舟字节码，
-Go 的 linux/arm64 ELF 在设备上跑不起来。壳用 `Web` 组件加载面板地址，功能与服务端
-完全一致（含 WebSocket 终端），壳本身只负责地址管理、探活、全屏与返回键。
+鸿蒙应用沙箱只执行方舟字节码和随包签名的 `.so`，不能 fork/exec 自己的二进制，
+所以「完整客户端」不是把 xpanel 当独立进程启动，而是让它成为**应用进程里的一个库**：
 
-和 Windows 客户端的差别只有一处：Windows 版进程里就带着 Go 服务，打开即用；鸿蒙版
-连的是**另一台机器上**的 XPanel。所以壳要存两样东西：`hosts`（用过的地址）和
-`last`（上次用的那个）。启动时 `last` 非空就直接进面板，地址页只在「没存过」「连不上」
-「按返回键退到底」这三种情况下出现——不要给它加标题栏或返回按钮，面板自己有侧栏
-（宽屏）和底部胶囊页签（窄屏），多一层壳反而和 Windows 不一样。
+```
+Go 服务（src/，同一份代码）
+  └─ go build -buildmode=c-archive -tags ohos   → libxpanel.a
+       └─ CMake 静态链进 libentry.so（napi_init.cpp 提供 NAPI 接口）
+            └─ ArkTS: xpanel.start(filesDir) → 端口
+                 └─ Web 组件加载 http://127.0.0.1:<port>/
+```
 
-连不上时 `onErrorReceive` 只在 `request.isMainFrame()` 时接管（图标 404 不该顶掉整屏），
-给一页「重试 / 换个地址」；地址页要写清「填运行 XPanel 的那台机器，不是它监控的那台」，
-这是最容易填错的地方。
+- 入口在 `src/ohos.go`（`//go:build ohos`）：`XPStart(dataDir)` 把 `clientMode`
+  置真、走 `bootCore()` + `buildHandler()`（和桌面进程同一条路，见 `src/boot.go`），
+  再 `serveSwitch("127.0.0.1:0")` 让内核挑端口，返回给 ArkTS。
+- 数据目录用 `context.filesDir`：认证、设置、主机列表、历史全在应用沙箱里。
+- 手机上「本机」没有 systemd / docker / 磁盘这些，所以 `localOK=false`、
+  `platform="harmonyos"`：前端按「控制台」形态处理，打开落在「我的主机」，
+  引导去 SSH 连一台真正的 Linux 机器（和 Windows 桌面版同一套降级逻辑）。
+- 编 c-archive 要 musl 的 sysroot，用 NDK 的 clang：`scripts/ohos/build-so.sh`
+  （Windows 上 NDK 路径带空格，Go 传 `CC` 会按空格切参数，先建个无空格的目录联接）。
+  `.a` 有 35MB，不进库，`make ohos-so` 现场生成。
+- HAP 里 `libentry.so` 约 12MB（strip 后），依赖只有 `libace_napi.z.so` /
+  `libc++_shared.so` / `libc.so`。
+- 退路：原生服务起不来时 fail 页可以切「连远程面板」，填另一台跑着 XPanel 的机器，
+  行为退回上一版的壳模式。
 
-如果以后要做原生界面，接口清单就是 `main.go` 里注册的那批 `/api/*`，全部返回
-`{ok, data}`，终端走 `/ws/term`。
+要注意的风险点（真机才验证得了）：Go runtime 在 ArkTS 进程里装信号处理器、建线程，
+个别系统版本可能不认；`/proc` 在手机上是有的，但本机采集本来就被降级掉了，
+不依赖它。
 
 ## 局域网访问（`src/lanaccess.go`）
 

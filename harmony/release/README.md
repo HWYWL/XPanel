@@ -1,15 +1,26 @@
-# 鸿蒙安装包（预编译）
+# 鸿蒙安装包
 
 `xpanel-harmony-unsigned.hap` 是 `harmony/` 工程的**未签名**构建产物，由 CI 直接挂到 Release 上。
 CI 里没有鸿蒙 SDK 与签名证书，所以它不进构建矩阵，靠提交进仓库的这份文件分发。
 
-## 为什么是预编译
+> **分支说明**：`feat/harmony-native` 上鸿蒙改成了**完整客户端** —— 面板本体（Go）编成
+> c-archive 静态链进 `libentry.so`，进程内起服务、Web 组件加载 `127.0.0.1`，不再需要
+> 连另一台机器上的 XPanel。这版 HAP 有 14MB（内含 12MB 的 `libentry.so`），
+> **暂时不进仓库**（二进制太大，等真机验证通过再决定是提交还是让 CI 现场编）。
+> 需要装的话按下面的命令自己编一份。
 
-鸿蒙应用沙箱只执行方舟字节码，Go 的 linux/arm64 ELF 在真机上跑不起来，`harmony/` 是一个
-ArkTS 壳（Web 组件加载局域网里的面板）。它的构建依赖 DevEco Studio 自带工具链：
+## 构建
+
+先编原生库，再编 HAP：
 
 ```bash
-DEVECO_HOME="F:/OpenHarmony/Huawei/DevEco Studio"   # 换成你的路径
+# 1. 面板服务 → c-archive（35MB，不进库）
+#    NDK 路径不能有空格，Windows 上先建联接：
+#    mklink /J E:\ohosndk "C:\...\sdk\default\openharmony\native"
+OHOS_NDK=E:/ohosndk scripts/ohos/build-so.sh    # 或 make ohos-so
+
+# 2. HAP
+DEVECO_HOME="F:/OpenHarmony/Huawei/DevEco Studio"
 DEVECO_SDK_HOME="$DEVECO_HOME/sdk" \
   "$DEVECO_HOME/tools/node/node.exe" \
   "$DEVECO_HOME/tools/hvigor/bin/hvigorw.js" \
@@ -17,25 +28,6 @@ DEVECO_SDK_HOME="$DEVECO_HOME/sdk" \
 ```
 
 产物在 `harmony/entry/build/default/outputs/default/entry-default-unsigned.hap`。
-
-## 什么时候要重新生成
-
-只有 `harmony/` 里的 ArkTS 代码、图标、权限、`compatibleSdkVersion` 变了才需要重编；
-面板本身（Go 端）升级不影响这个壳，它只是加载地址。
-
-刷新步骤：
-
-```bash
-# 1. 用上面的命令重新构建
-# 2. 覆盖仓库里的这份
-cp harmony/entry/build/default/outputs/default/entry-default-unsigned.hap \
-   harmony/release/xpanel-harmony-unsigned.hap
-# 3. 提交（注意：这是二进制，提交说明写清改了壳的什么）
-git add harmony/release/xpanel-harmony-unsigned.hap && git commit -m "chore(harmony): 重打 HAP"
-
-# 4. 让已发布的版本也换上：
-gh release upload v1.0.0 harmony/release/xpanel-harmony-unsigned.hap --clobber
-```
 
 ## 安装
 
@@ -45,12 +37,19 @@ gh release upload v1.0.0 harmony/release/xpanel-harmony-unsigned.hap --clobber
   连上设备后直接 Run；
 - 或命令行构建时带签名配置，产出 `entry-default-signed.hap` 再用 `hdc install` 装机。
 
-装好后首次打开填**跑着 XPanel 的那台机器**的地址（如 `http://172.16.10.127:8686`），
-壳会先探活 `/api/host` 再加载；之后每次打开直接进面板，不再问地址。
+装好后**打开就是面板**，不需要填任何地址：Go 服务在应用进程里起来，绑 `127.0.0.1`
+的随机端口，Web 组件加载它。数据（认证、设置、主机列表、历史）存在应用沙箱里。
 
-注意区分两件事：这个地址是「面板服务」的地址，不是面板里监控的那台服务器的地址。
-桌面版默认只监听 127.0.0.1，手机连不上，要在电脑上打开
-**软件设置 → 网络 → 手机 / 平板访问**，先设访问密码再打开开关，页面上会直接给出手机要填的地址。
-第一次开放时 Windows 可能弹防火墙提示，勾「专用网络」允许即可。
+第一次用要去「我的主机」加一台要监控的 Linux 机器（SSH 账号密码/密钥），
+之后的采集、终端、告警和 Windows 桌面版完全一样 —— 是同一份 Go 代码。
 
-面板里按返回键：先退网页历史，退到顶了回地址页（换地址 / 删除），再按一次退出应用。
+如果原生服务在这台设备上起不来（fail 页会显示原因），可以点「连远程面板」，
+填另一台跑着 XPanel 的机器地址，行为退回上一版的壳模式。
+
+## 什么时候要重新生成
+
+只要 `src/`（面板本体）或 `harmony/` 里任何东西变了，都要重编 —— 现在 HAP 里带着 Go 服务，
+不再是「壳升级才需要重编」。
+
+如果确认要发布：把产物覆盖到 `harmony/release/xpanel-harmony-unsigned.hap` 再提交，
+CI 的「附上鸿蒙 HAP」那一步会用它。

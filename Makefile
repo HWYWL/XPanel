@@ -14,7 +14,7 @@ DESKTOP_LINUX := linux-amd64 linux-arm64
 
 .PHONY: help build all linux windows macos desktop-linux pkg pkg-deb pkg-rpm pkg-win pkg-macos \
         $(addprefix dist-,$(DIST_TARGETS)) $(addprefix dist-desktop-,$(DESKTOP_LINUX)) \
-        run run-window fmt vet clean winres icons
+        run run-window fmt vet clean winres icons ohos-so
 
 # 默认纯 Go（CGO 关）：服务器形态的产物必须能在没有图形库的机器上跑。
 CGO  ?= 0
@@ -49,6 +49,7 @@ help:
 	@echo "run     本机跑起来（数据写 ./data，端口 127.0.0.1:8686）"
 	@echo "run-window 本机带窗口跑（开发调试窗口用）"
 	@echo "icons   重画 logo（PNG/SVG 同源几何）并顺带重生成 exe 图标资源"
+	@echo "ohos-so 把面板服务编成鸿蒙用的 c-archive（鸿蒙客户端是完整客户端，不是壳）"
 	@echo "winres  换图标后重生成 src/rsrc_windows_*.syso（exe 自带的图标资源）"
 	@echo "fmt / vet / clean"
 
@@ -64,6 +65,12 @@ winres:
 icons:
 	cd scripts/logoicon && go run . -out ../../src/web/assets -ico ../../packaging/windows/xpanel.ico
 	$(MAKE) winres
+
+# 鸿蒙客户端：面板本体（Go）编成 c-archive，HAP 里静态链成 libentry.so，
+# 进程内起 HTTP 服务、Web 组件加载 127.0.0.1，和 Windows 桌面版同一份代码。
+# NDK 路径见 scripts/ohos/build-so.sh（Windows 上要无空格的目录联接）。
+ohos-so:
+	scripts/ohos/build-so.sh
 
 build:
 	cd src && CGO_ENABLED=0 $(GO) build $(FLAGS) -o ../xpanel .

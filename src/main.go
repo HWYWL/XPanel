@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 )
 
@@ -57,67 +55,15 @@ func main() {
 
 	detectPlatform()
 	initUpdateRepo()
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		log.Fatalf("数据目录 %s 建不出来：%v（用 -data 指定一个可写目录，或 XPANEL_DATA_DIR）", dataDir, err)
+	if err := bootCore(); err != nil {
+		log.Fatalf("%v", err)
 	}
-	loadAuth()
-
-	loadSettings()
-	loadPowerCfg()
-	loadDkSet()
-	loadDkOps()
-	loadNotify()
-	loadSecState()
-	loadSshHosts()
-	loadSrc()
-	initCheckCache()
-	startSampler()
-	startWatcher()
-	startRealtimeWatcher()
-	startTimelineCron()
-	startNetSampler()
-	startStorageSampler()
-	startNDBackground()
-	startSvcSampler()
-	startHwSampler()
-	startDkSampler()
-	startSpaceCron()
-	startNotifyCron()
-	startupCheckup()
-	// 预热：公网 IP 要串外网（最坏 7 秒），Docker 概览要跑 docker CLI（2~4 秒），
-	// 都放到后台，用户点开首页时不用等冷启动。
-	startDockerSampler()
-	go func() {
-		time.Sleep(800 * time.Millisecond)
-		pubIPCached()
-	}()
-	go warmOverview()
-	warmHostCards()
-
-	mux := http.NewServeMux()
-	registerAuthRoutes(mux)
-	registerAPI(mux)
-	// 终端走 WebSocket，不能套 h() 那层 JSON 头，单独挂
-	registerTermRoutes(mux)
-
-	static, err := fs.Sub(webFS, "web")
+	handler, err := buildHandler()
 	if err != nil {
 		log.Fatal(err)
 	}
-	mux.Handle("/", spaHandler(static))
 
 	errs := make(chan error, 2)
-	// 反代前缀（可选）：自己挂 nginx 时若保留了子路径，用 XPANEL_PREFIX 告诉面板先剥掉
-	prefix := env("XPANEL_PREFIX", "")
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if prefix != "" && strings.HasPrefix(r.URL.Path, prefix) {
-			r.URL.Path = strings.TrimPrefix(r.URL.Path, prefix)
-			if r.URL.Path == "" {
-				r.URL.Path = "/"
-			}
-		}
-		authGate(mux).ServeHTTP(w, r)
-	})
 
 	if *sock != "" {
 		_ = os.Remove(*sock)

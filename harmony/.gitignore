@@ -1,0 +1,13 @@
+# 构建产物
+/build/
+/.cxx/
+/entry/build/
+/entry/.cxx/
+/oh_modules/
+/entry/oh_modules/
+/.hvigor/
+/local.properties
+/.idea/
+
+# Go 编出来的 c-archive（35MB，用 scripts/ohos/build-so.sh 现场生成，不进库）
+/entry/src/main/cpp/prebuilt/

@@ -1,19 +1,19 @@
 import { webview } from '@kit.ArkWeb';
-import { preferences } from '@kit.ArkData';
-import { http } from '@kit.NetworkKit';
 import { common } from '@kit.AbilityKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import xpanel from 'libxpanel.so';
 
-/* XPanel 的鸿蒙客户端。
+/* XPanel 的鸿蒙客户端 —— 完整客户端，不是壳。
 
-   为什么是壳而不是原生重写：XPanel 是 Go 单二进制 + 内嵌前端，界面、交互、实时曲线
-   全在那台机器的 HTTP 服务上。鸿蒙应用沙箱跑不了 Linux ELF，所以这里用 Web 组件
-   直接加载面板，功能与电脑上一模一样（含 WebSocket 终端、底部页签导航）。
-   壳负责的是：记住面板地址、下次打开直接进面板、全屏无地址栏、返回键接管、断线兜底页。
+   面板本体是 Go 写的（SSH 采集、终端、告警、历史数据全在里面），这里把同一份代码
+   编成 c-archive 链进 libentry.so，由 NAPI 在应用进程里启动，绑 127.0.0.1 的随机端口，
+   Web 组件加载这个本地地址。所以打开就是面板，不依赖任何外部服务 ——
+   和 Windows 桌面版是同一套东西，只是换了个容器。
 
-   和 Windows 客户端的差别只有一处：Windows 版自己就是服务端（进程里带着 Go 服务），
-   打开即用；鸿蒙版连的是**另一台机器上**的 XPanel，所以第一次要填一个地址。
-   填的是「跑着 XPanel 的那台电脑/服务器」，不是被它监控的机器。 */
+   数据目录用 context.filesDir：认证、设置、主机列表、历史数据都落在应用自己的沙箱里。
+   被监控的机器仍然是通过 SSH 连过去，跟桌面版一样在「主机」页里加。
+
+   另外留了一条退路：万一本机的原生服务在这台设备上起不来（内核限制、签名问题…），
+   fail 页里可以切到「连远程面板」，填另一台跑着 XPanel 的机器地址，行为退回上一版。 */
 
 interface PanelHost {
   id: string;
@@ -21,45 +21,56 @@ interface PanelHost {
   url: string;
 }
 
-const STORE_NAME: string = 'xpanel';
-const KEY_HOSTS: string = 'hosts';
-const KEY_LAST: string = 'last';
-
 @Entry
 @Component
 struct Index {
-  // boot：读存档；setup：地址页；panel：面板；fail：连不上
+  // boot：起本机服务；panel：面板；fail：起不来；remote：连远程面板（退路）
   @State phase: string = 'boot';
-  @State hosts: PanelHost[] = [];
   @State webUrl: string = '';
-  @State activeName: string = '';
+  @State failMsg: string = '';
+  @State version: string = '';
+  // remote 模式用
   @State input: string = '';
   @State busy: boolean = false;
   @State tip: string = '';
-  @State failMsg: string = '';
   private controller: webview.WebviewController = new webview.WebviewController();
-  private store: preferences.Preferences | undefined = undefined;
-  private lastUrl: string = '';
+  private port: number = 0;
 
   aboutToAppear(): void {
-    this.start();
+    this.boot();
   }
 
-  // 有上次用过的地址就直接进面板，不再让人每次开机都看一遍地址页
-  async start(): Promise<void> {
-    await this.loadHosts();
-    if (this.lastUrl !== '') {
-      this.openDirect(this.lastUrl);
+  /* ---------------- 起本机服务 ---------------- */
+
+  boot(): void {
+    const ctx: common.Context | undefined = this.getUIContext().getHostContext();
+    if (ctx === undefined) {
+      this.failMsg = '拿不到应用上下文，面板服务起不来';
+      this.phase = 'fail';
       return;
     }
-    if (this.hosts.length === 1) {
-      this.openDirect(this.hosts[0].url);
-      return;
+    try {
+      this.version = xpanel.version();
+      // 目录不存在时 Go 侧会 MkdirAll，这里只要保证路径可写
+      const dir: string = ctx.filesDir;
+      const p: number = xpanel.start(dir);
+      if (p > 0) {
+        this.port = p;
+        this.webUrl = `http://127.0.0.1:${p}/`;
+        this.phase = 'panel';
+        return;
+      }
+      this.failMsg = xpanel.lastError();
+      if (this.failMsg === '') {
+        this.failMsg = '面板服务返回了无效端口';
+      }
+    } catch (e) {
+      this.failMsg = '加载本机面板服务失败：' + JSON.stringify(e);
     }
-    this.phase = 'setup';
+    this.phase = 'fail';
   }
 
-  // 返回键：面板里先退网页历史，退到顶了回地址页；地址页才交给系统退出
+  // 返回键：面板里先退网页历史，退到顶了留在面板（本地服务没有「上一页」可回）
   onBackPress(): boolean {
     if (this.phase === 'panel') {
       try {
@@ -68,96 +79,21 @@ struct Index {
           return true;
         }
       } catch (e) {
-        // 控制器还没挂上（首帧），当作退到底处理
+        // 控制器还没挂上（首帧），当作退到底
       }
-      this.phase = 'setup';
       return true;
     }
-    if (this.phase === 'fail') {
-      this.phase = 'setup';
-      return true;
+    if (this.phase === 'fail' || this.phase === 'remote') {
+      if (this.port > 0) {
+        this.phase = 'panel';
+        return true;
+      }
+      return false;
     }
     return false;
   }
 
-  /* ---------------- 存档 ---------------- */
-
-  async loadHosts(): Promise<void> {
-    try {
-      // getContext() 已废弃，走 UIContext 取宿主 Context；取不到就当没有存过
-      const ctx: common.Context | undefined = this.getUIContext().getHostContext();
-      if (ctx === undefined) {
-        return;
-      }
-      const st: preferences.Preferences = await preferences.getPreferences(ctx, STORE_NAME);
-      this.store = st;
-      const v: preferences.ValueType = await st.get(KEY_HOSTS, '[]');
-      const raw: string = typeof v === 'string' ? v : '[]';
-      this.hosts = JSON.parse(raw) as PanelHost[];
-      const lv: preferences.ValueType = await st.get(KEY_LAST, '');
-      this.lastUrl = typeof lv === 'string' ? lv : '';
-    } catch (e) {
-      this.hosts = [];
-    }
-  }
-
-  async persist(): Promise<void> {
-    const st: preferences.Preferences | undefined = this.store;
-    if (st === undefined) {
-      return;
-    }
-    try {
-      await st.put(KEY_HOSTS, JSON.stringify(this.hosts));
-      await st.flush();
-    } catch (e) {
-    }
-  }
-
-  async persistLast(url: string): Promise<void> {
-    this.lastUrl = url;
-    const st: preferences.Preferences | undefined = this.store;
-    if (st === undefined) {
-      return;
-    }
-    try {
-      await st.put(KEY_LAST, url);
-      await st.flush();
-    } catch (e) {
-    }
-  }
-
-  /* ---------------- 打开面板 ---------------- */
-
-  nameOf(url: string): string {
-    const hit: PanelHost | undefined = this.hosts.find((h: PanelHost) => h.url === url);
-    if (hit !== undefined) {
-      return hit.name;
-    }
-    return url.replace('http://', '').replace('https://', '');
-  }
-
-  openDirect(url: string): void {
-    this.activeName = this.nameOf(url);
-    this.failMsg = '';
-    if (this.phase === 'panel' && this.webUrl !== '') {
-      // 已经挂着 Web 实例时不要清空 webUrl 再设回来：那会重建实例并丢掉登录态
-      this.webUrl = url;
-      try {
-        this.controller.loadUrl(url);
-      } catch (e) {
-      }
-    } else {
-      this.webUrl = url;
-      this.phase = 'panel';
-    }
-    this.persistLast(url);
-  }
-
-  openHost(h: PanelHost): void {
-    this.openDirect(h.url);
-  }
-
-  /* ---------------- 加地址 ---------------- */
+  /* ---------------- 远程面板（退路） ---------------- */
 
   normalize(raw: string): string {
     let s: string = raw.trim();
@@ -173,68 +109,16 @@ struct Index {
     return s;
   }
 
-  // 存之前先问一下 /api/host：能回 ok 或 401（要登录）就认定是面板，
-  // 免得存进去一堆打不开的地址，点开才发现是别的东西。
-  async addHost(): Promise<void> {
+  openRemote(): void {
     const url: string = this.normalize(this.input);
     if (url === '') {
       this.tip = '填一下面板地址，例如 192.168.1.10:8686';
       return;
     }
-    this.busy = true;
+    this.input = '';
     this.tip = '';
-    const req: http.HttpRequest = http.createHttp();
-    try {
-      const resp: http.HttpResponse = await req.request(url + '/api/host', {
-        method: http.RequestMethod.GET,
-        connectTimeout: 4000,
-        readTimeout: 4000
-      });
-      const body: string = typeof resp.result === 'string' ? resp.result : '';
-      const isPanel: boolean = resp.responseCode === 200 || resp.responseCode === 401 ||
-        body.indexOf('"ok"') >= 0;
-      if (!isPanel) {
-        this.tip = '这个地址有响应，但不像 XPanel（/api/host 没正常返回）。端口对吗？默认 8686。';
-        return;
-      }
-      let name: string = url.replace('http://', '').replace('https://', '');
-      const m = /"hostname"\s*:\s*"([^"]+)"/.exec(body);
-      if (m !== null && m.length > 1) {
-        name = m[1];
-      }
-      const exist: PanelHost | undefined = this.hosts.find((h: PanelHost) => h.url === url);
-      if (exist === undefined) {
-        const host: PanelHost = { id: String(new Date().getTime()), name: name, url: url };
-        this.hosts = this.hosts.concat([host]);
-        await this.persist();
-      }
-      this.input = '';
-      this.openDirect(url);
-    } catch (e) {
-      const err: BusinessError = e as BusinessError;
-      this.tip = '连不上：' + err.message + '。确认 XPanel 正在那台机器上运行、端口是 8686。';
-    } finally {
-      req.destroy();
-      this.busy = false;
-    }
-  }
-
-  async removeHost(id: string): Promise<void> {
-    const gone: PanelHost[] = this.hosts.filter((h: PanelHost) => h.id === id);
-    this.hosts = this.hosts.filter((h: PanelHost) => h.id !== id);
-    await this.persist();
-    // 删掉的正好是上次用的那台，下次启动就别再自动进它
-    if (gone.length > 0 && gone[0].url === this.lastUrl) {
-      this.lastUrl = '';
-      const st: preferences.Preferences | undefined = this.store;
-      if (st !== undefined) {
-        try {
-          await st.put(KEY_LAST, '');
-          await st.flush();
-        } catch (e) {
-        }
-      }
-    }
+    this.webUrl = url;
+    this.phase = 'panel';
   }
 
   /* ---------------- 视图 ---------------- */
@@ -243,13 +127,19 @@ struct Index {
     Stack() {
       if (this.phase === 'panel') {
         this.panelView()
+      } else if (this.phase === 'remote') {
+        this.remoteView()
       } else if (this.phase === 'fail') {
         this.failView()
-      } else if (this.phase === 'setup') {
-        this.setupView()
       } else {
-        // 读存档的那一下（几十毫秒），给个底色免得白闪
-        Column().width('100%').height('100%').backgroundColor('#f6f7f9')
+        // 起服务的那一下（几百毫秒），给个底色免得白闪
+        Column({ space: 14 }) {
+          LoadingProgress().width(38).height(38).color('#2563eb')
+          Text('正在启动面板…').fontSize(12.5).fontColor('#8a93a0')
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
       }
     }
     .width('100%')
@@ -257,8 +147,7 @@ struct Index {
     .backgroundColor('#f6f7f9')
   }
 
-  // 面板本体：整屏交给 Web，一点自己的壳都不加。
-  // 页面自己有侧栏（宽屏）和底部胶囊页签（窄屏），不需要再来一条标题栏。
+  // 面板本体：整屏交给 Web。页面自己有侧栏（宽屏）和底部胶囊页签（窄屏）。
   @Builder
   panelView() {
     Column() {
@@ -268,10 +157,11 @@ struct Index {
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .fileAccess(true)
+        .onlineImageAccess(true)
         .horizontalScrollBarAccess(false)
         .onErrorReceive((event: OnErrorReceiveEvent) => {
-          // 只有主文档挂了才算「连不上」；页面里某个图标 404 不该顶掉整屏
-          if (event.request.isMainFrame()) {
+          // 只有主文档挂了才算真失败；页面里某个图标 404 不该顶掉整屏
+          if (event.request.isMainFrame() && this.webUrl.indexOf('127.0.0.1') < 0) {
             this.failMsg = event.error.getErrorInfo();
             this.phase = 'fail';
           }
@@ -288,21 +178,18 @@ struct Index {
         Image($r('app.media.app_icon'))
           .width(56)
           .height(56)
-        Text('连不上这台面板')
+        Text('面板服务没能启动')
           .fontSize(19)
           .fontWeight(FontWeight.Medium)
           .fontColor('#14181f')
-        Text(this.webUrl)
-          .fontSize(12.5)
-          .fontColor('#6b7280')
         if (this.failMsg !== '') {
           Text(this.failMsg)
             .fontSize(12)
             .fontColor('#d94a4a')
-            .maxLines(3)
+            .maxLines(4)
             .textAlign(TextAlign.Center)
         }
-        Text('确认那台机器开着、XPanel 还在运行、手机和它在同一个网络里；地址里的端口默认 8686。')
+        Text('这是本机内嵌的服务（不是远程连接）。重试一次；如果一直起不来，可以临时连一台跑着 XPanel 的机器。')
           .fontSize(12.5)
           .lineHeight(20)
           .fontColor('#8a93a0')
@@ -321,9 +208,11 @@ struct Index {
           .backgroundColor('#2563eb')
           .fontColor('#ffffff')
           .onClick(() => {
-            this.phase = 'panel';
+            this.phase = 'boot';
+            this.failMsg = '';
+            this.boot();
           })
-        Button('换个地址')
+        Button('连远程面板')
           .layoutWeight(1)
           .height(44)
           .borderRadius(10)
@@ -331,13 +220,19 @@ struct Index {
           .fontColor('#14181f')
           .border({ width: 1, color: '#e2e5ec' })
           .onClick(() => {
-            this.input = this.webUrl;
-            this.phase = 'setup';
+            this.phase = 'remote';
           })
       }
       .width('100%')
       .padding({ left: 24, right: 24 })
       .margin({ top: 6 })
+
+      if (this.version !== '') {
+        Text('XPanel ' + this.version)
+          .fontSize(11)
+          .fontColor('#b6bcc6')
+          .margin({ top: 18 })
+      }
     }
     .width('100%')
     .height('100%')
@@ -345,14 +240,14 @@ struct Index {
   }
 
   @Builder
-  setupView() {
+  remoteView() {
     Column() {
       Column({ space: 12 }) {
         Row({ space: 10 }) {
           Image($r('app.media.app_icon')).width(34).height(34)
           Column({ space: 1 }) {
             Text('XPanel').fontSize(17).fontWeight(FontWeight.Medium).fontColor('#14181f')
-            Text('服务器面板').fontSize(11).fontColor('#9ca3af')
+            Text('连另一台机器上的面板').fontSize(11).fontColor('#9ca3af')
           }
           .alignItems(HorizontalAlign.Start)
         }
@@ -381,7 +276,7 @@ struct Index {
             this.input = v;
           })
           .onSubmit(() => {
-            this.addHost();
+            this.openRemote();
           })
 
         if (this.tip !== '') {
@@ -392,62 +287,27 @@ struct Index {
             .width('100%')
         }
 
-        Button(this.busy ? '正在连接…' : '连接')
+        Button('连接')
           .width('100%')
           .height(44)
           .borderRadius(10)
-          .backgroundColor(this.busy ? '#93b4f6' : '#2563eb')
+          .backgroundColor('#2563eb')
           .fontColor('#ffffff')
-          .enabled(!this.busy)
           .onClick(() => {
-            this.addHost();
+            this.openRemote();
           })
 
-        if (this.hosts.length > 0) {
-          Text('用过的面板')
-            .fontSize(11.5)
-            .fontColor('#9ca3af')
+        if (this.port > 0) {
+          Text('返回本机面板')
+            .fontSize(12.5)
+            .fontColor('#2563eb')
             .width('100%')
             .margin({ top: 10 })
-          ForEach(this.hosts, (h: PanelHost) => {
-            Row() {
-              Column({ space: 3 }) {
-                Text(h.name).fontSize(14.5).fontColor('#14181f').maxLines(1)
-                Text(h.url).fontSize(11).fontColor('#9ca3af').maxLines(1)
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              // 「打开」挂在左半边，删除独立响应：ClickEvent 没有 stopPropagation，
-              // 靠布局分区来分离两件事，别指望事件冒泡的开关。
-              .onClick(() => {
-                this.openHost(h);
-              })
-
-              Text('删除')
-                .fontSize(12)
-                .fontColor('#d94a4a')
-                .padding(8)
-                .onClick(() => {
-                  this.removeHost(h.id);
-                })
-            }
-            .width('100%')
-            .padding(12)
-            .backgroundColor('#ffffff')
-            .borderRadius(10)
-            .border({ width: 1, color: '#eef0f3' })
-            .margin({ bottom: 8 })
-          }, (h: PanelHost) => h.id)
+            .onClick(() => {
+              this.phase = 'panel';
+            })
         }
-
         Blank()
-
-        Text('面板里按返回键回到这一页，再按一次退出')
-          .fontSize(11)
-          .fontColor('#b6bcc6')
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .margin({ bottom: 6 })
       }
       .width('100%')
       .height('100%')
