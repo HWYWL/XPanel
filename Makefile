@@ -2,7 +2,7 @@ SHELL := /bin/bash
 GO    ?= go
 # 版本号与 src/main.go 的 version 常量保持一致；这里用 -X 注入只是为了
 # 让 CI 可以不改源码就打不同版本，正常构建两组值相同。
-VER   ?= 1.1.1
+VER   ?= 1.2.0
 BUILD ?= $(shell date +%Y%m%d-%H%M)
 LDFLAGS := -s -w -X main.version=$(VER) -X main.buildNum=$(BUILD)
 # 递归赋值：GUI 是按目标平台定的，必须等到具体目标才知道要不要 -H windowsgui
@@ -49,7 +49,7 @@ help:
 	@echo "run     本机跑起来（数据写 ./data，端口 127.0.0.1:8686）"
 	@echo "run-window 本机带窗口跑（开发调试窗口用）"
 	@echo "icons   重画 logo（PNG/SVG 同源几何）并顺带重生成 exe 图标资源"
-	@echo "ohos-so 把面板服务编成鸿蒙用的 c-archive（鸿蒙客户端是完整客户端，不是壳）"
+	@echo "ohos-so 把面板服务编成鸿蒙用的 libxpanel.so（鸿蒙客户端是完整客户端，不是壳）"
 	@echo "winres  换图标后重生成 src/rsrc_windows_*.syso（exe 自带的图标资源）"
 	@echo "fmt / vet / clean"
 

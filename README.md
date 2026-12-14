@@ -1,6 +1,6 @@
 # XPanel
 
-**单二进制的服务器面板。** 系统总览、体检、硬件、硬盘、Docker、网络、服务、安全、清理、空间分析、SSH 终端都在一个二进制里，前端用 `go:embed` 打包，不依赖任何运行时、不联网也能用。Linux / Windows / macOS 都能跑，鸿蒙有 ArkTS 客户端壳。
+**单二进制的服务器面板。** 系统总览、体检、硬件、硬盘、Docker、网络、服务、安全、清理、空间分析、SSH 终端都在一个二进制里，前端用 `go:embed` 打包，不依赖任何运行时、不联网也能用。Linux / Windows / macOS 都能跑，鸿蒙有一个把面板本体一起打进去的原生客户端。
 
 ```bash
 make linux                       # 交叉编译 amd64 + arm64
@@ -45,23 +45,32 @@ Linux 服务器那份（deb/rpm 装的也是它）是纯 Go 静态二进制，�
 | Windows amd64 / arm64 | `xpanel-windows-*.exe` | 同上 | 免安装单文件：双击弹自己的窗口，SSH 连一台 Linux 主机看那台机器 |
 | macOS arm64 / amd64 | `xpanel-darwin-*`、`xpanel-<版本>-macos-*.app.zip` / `.dmg` | 同上 | 同上；解压或挂载后拖进「应用程序」，双击即开 |
 | Linux 桌面 amd64 / arm64 | `xpanel-desktop-linux-*` | 完整 | 同上，Wails 窗口版（需 GTK3 + WebKit2GTK 4.1） |
-| HarmonyOS | `xpanel-harmony-unsigned.hap` | 不适用 | 壳：Web 组件加载局域网里的面板，功能与浏览器一致 |
+| HarmonyOS | `xpanel-harmony-unsigned.hap` | 不适用 | **完整客户端**：面板本体随包安装，打开即用，不用连别的机器 |
 
 Windows / macOS 的读数照着 Linux 的 `/proc`、`/sys` 写，硬画本机只会得到一排 0，
 所以这两个平台上「本机」会显示一句说明并引导去连 SSH 主机；首页、体检、磁盘、Docker
 这些页在连上主机后与 Linux 版没有任何区别。抓包只在 Linux 上可用（AF_PACKET），
 其他平台会提示用 tcpdump / Wireshark。
 
-鸿蒙不能跑 Go 的 ELF 二进制（应用沙箱只执行方舟字节码），所以 `harmony/` 是一个
-ArkTS 壳：记住多台面板地址、加地址前探活 `/api/host`、全屏无地址栏、返回键接管。
-用 DevEco Studio 打开 `harmony/`，在 Project Structure 里开自动签名即可安装；
-仓库里带了一份预编译的未签名 HAP（`harmony/release/`），每次发版会一起挂到 Release。
-命令行构建未签名产物：
+鸿蒙的应用沙箱只执行方舟字节码，不能 fork/exec 一个 ELF 二进制，所以 `harmony/` 走的是
+**进程内带服务**这条路：同一份 Go 代码编成 `libxpanel.so` 随 HAP 装进
+`libs/arm64-v8a/`，`libentry.so` 只做一层 NAPI 桥，ArkTS 调一次 `XPStart(filesDir)`
+就在应用进程里起 HTTP 服务（绑 `127.0.0.1` 的随机端口），Web 组件加载它。
+装好打开就是面板，不需要填任何地址，也不需要另一台机器上跑着 XPanel。
+
+TLS 是这条路上最大的坑：Go runtime 的 `runtime.tls_g` 在 linux/arm64 用 initial-exec
+重定位，而鸿蒙的 so 是 dlopen 进来的，musl 会拒绝加载。解法是借 `GOOS=android` 的
+runtime（它把 `tls_g` 编成普通全局变量），细节见
+[docs/design/flow-platform.md](docs/design/flow-platform.md)。
 
 ```bash
+make ohos-so                                     # Go → libxpanel.so（需要鸿蒙 NDK）
 DEVECO_SDK_HOME="<DevEco>/sdk" "<DevEco>/tools/node/node.exe" \
   "<DevEco>/tools/hvigor/bin/hvigorw.js" --mode module -p product=default assembleHap --no-daemon
 ```
+
+产物未签名，装机前要签（DevEco 自动签名，或用本机签名材料走命令行），
+见 [harmony/release/README.md](harmony/release/README.md)。
 
 ## 自动发版
 
@@ -96,8 +105,9 @@ git commit -am "chore: release 1.1.0" && git push
 - Release 说明自动带「相对上个 tag 的提交列表」，产物表格与 SHA-256 校验和一并附上。
 - 工作流用的 `GITHUB_TOKEN` 建 tag/发 Release 不会反过来再触发一次工作流，不存在自激循环。
 - 鸿蒙 HAP 不在 CI 里编译（runner 上没有 DevEco SDK 与签名证书），CI 只负责把仓库里
-  预编译好的 `harmony/release/xpanel-harmony-unsigned.hap` 挂上去；换了壳的代码需要本机重打，
-  见 [harmony/release/README.md](harmony/release/README.md)。
+  预编译好的 `harmony/release/xpanel-harmony-unsigned.hap` 挂上去。现在 HAP 里带着
+  Go 服务，`src/` 任何改动都要本机重打一次，见
+  [harmony/release/README.md](harmony/release/README.md)。
 
 ## 桌面版就是客户端：第一屏是「我的主机」
 

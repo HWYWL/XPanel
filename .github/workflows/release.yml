@@ -342,7 +342,7 @@ jobs:
             echo "| \`xpanel-${VER}-windows-arm64-setup.exe\` | Windows on ARM | 同上 |"
             echo "| \`xpanel-windows-amd64.exe\` | Windows x64 | 免安装单文件：双击开窗口，填 SSH 就能用 |"
             echo "| \`xpanel-windows-arm64.exe\` | Windows on ARM | 同上 |"
-            echo "| \`xpanel-harmony-unsigned.hap\` | HarmonyOS | 未签名安装包，签名后装机 |"
+            echo "| \`xpanel-harmony-unsigned.hap\` | HarmonyOS | **完整客户端**，未签名安装包，签名后装机（见下） |"
             echo "| \`checksums.txt\` | — | 以上文件的 SHA-256 |"
             echo
             echo "Windows / macOS / Linux 桌面这三份是**客户端**：只服务本机（127.0.0.1:8686）、免登录，"
@@ -357,8 +357,10 @@ jobs:
             echo
             echo "永远取最新版：\`https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/xpanel-linux-amd64\`"
             echo
-            echo "鸿蒙 HAP 由本机 DevEco Studio 构建后提交进仓库（CI 里没有鸿蒙 SDK 与签名证书），"
-            echo "安装前需在 IDE 里自动签名，见 \`harmony/release/README.md\`。"
+            echo "鸿蒙这份是**完整客户端**，不是壳：面板本体（同一份 Go 代码）编成 \`libxpanel.so\` 随包安装，"
+            echo "在应用进程里起服务、Web 组件加载 \`127.0.0.1\`——打开就是面板，不用连别的机器。"
+            echo "HAP 由本机 DevEco Studio 构建后提交进仓库（CI 里没有鸿蒙 SDK），约 14MB。"
+            echo "装之前要签名（\`hdc install\` 不认未签名包），命令行的签法见 \`harmony/release/README.md\`。"
           } > notes.md
 
       - name: 建 tag 并发 Release

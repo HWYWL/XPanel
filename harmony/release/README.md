@@ -3,18 +3,19 @@
 `xpanel-harmony-unsigned.hap` 是 `harmony/` 工程的**未签名**构建产物，由 CI 直接挂到 Release 上。
 CI 里没有鸿蒙 SDK 与签名证书，所以它不进构建矩阵，靠提交进仓库的这份文件分发。
 
-> **分支说明**：`feat/harmony-native` 上鸿蒙改成了**完整客户端** —— 面板本体（Go）编成
-> 动态库随 HAP 打进 `libs/arm64-v8a/libxpanel.so`，`libentry.so` 只做 NAPI 桥，
-> 进程内起服务、Web 组件加载 `127.0.0.1`，不再需要连另一台机器上的 XPanel。
-> 这版 HAP 有 13MB 左右（内含 12MB 的 `libxpanel.so`），**暂时不进仓库**
-> （二进制太大），需要装的话按下面的命令自己编一份。
+> 这是**完整客户端**：面板本体（Go）编成动态库随 HAP 打进 `libs/arm64-v8a/libxpanel.so`，
+> `libentry.so` 只做 NAPI 桥，进程内起服务、Web 组件加载 `127.0.0.1`，
+> 不需要连另一台机器上的 XPanel。HAP 约 14MB，其中 `libxpanel.so` 12MB。
+>
+> 因为 CI 编不了，每版都要本地重编一次再覆盖这个文件（见文末「什么时候要重新生成」）。
+> 仓库里存的是未签名包，签名材料在个人机器上，不进库。
 
 ## 构建
 
 先编原生库，再编 HAP：
 
 ```bash
-# 1. 面板服务 → libxpanel.so（22MB，不进库）
+# 1. 面板服务 → libxpanel.so（12MB，不进库）
 #    NDK 路径不能有空格，Windows 上先建联接：
 #    mklink /J E:\ohosndk "C:\...\sdk\default\openharmony\native"
 OHOS_NDK=E:/ohosndk scripts/ohos/build-so.sh    # 或 make ohos-so
