@@ -181,23 +181,28 @@ document.addEventListener('click', async (e) => {
   if (act === 'src-go') {
     const id = t.dataset.id;
     if (!id || id === (SRC.remote ? SRC.id : 'local')) { $('#modalRoot').innerHTML = ''; return; }
+    const nm = (t.querySelector('.src-row-main b') || {}).textContent || '主机';
+    loadShow('正在连接「' + nm + '」…');
     t.disabled = true;
     try {
       await api('/api/host/select', { method: 'POST', body: JSON.stringify({ id }) });
     } catch (err) {
+      loadHide();
       t.disabled = false;
       toast('切不过去：' + err.message, 4200);
       return;
     }
-    // 整页重载：各页缓存、采样基线都是上一台机器的，重载最干净
+    // 整页重载：各页缓存、采样基线都是上一台机器的，重载最干净；遮罩留着盖到新页面出来
     location.reload();
     return;
   }
   if (act === 'src-retry') {
+    loadShow('正在重新连接…');
     t.disabled = true;
     try {
       await api('/api/host/reconnect', { method: 'POST', body: '{}' });
     } catch (err) {
+      loadHide();
       t.disabled = false;
       toast('还是连不上：' + err.message, 4200);
       await loadSrc();
@@ -471,27 +476,34 @@ function modal(title, body) {
 
 /* ---------------- 启动 ---------------- */
 async function boot() {
-  try { AUTH = await api('/api/auth/status'); } catch (e) { /* 未登录时上面已跳走 */ }
-  await loadSrc();
+  // 启动那几步（读登录态、数据源、设置）也在等接口，先把转圈垫上，
+  // 免得点完主机重载后先看到一屏空白再出内容。render() 自己会再叠一层。
+  loadShow('正在启动…');
   try {
-    const s = await api('/api/settings');
-    S.settings = s.settings;
-    $('#ver').textContent = 'v' + s.version;
-  } catch (e) { /* 首次启动可能还没有设置 */ }
-  S.page = (!location.hash && SRC.local_ok === false) ? 'hosts' : pageFromHash();
-  const au = $('#acctUser');
-  if (au && AUTH && AUTH.user) au.textContent = AUTH.user;
-  // 客户端模式没有账号体系（只监听本机、不需要登录），退出按钮留着只会让人困惑。
-  // 用 style 而不是 hidden：.sidebar-acct 自己带了 display:flex，会盖掉 [hidden] 的 UA 样式。
-  if (AUTH && AUTH.no_auth) {
-    const acct = $('#sidebarAcct');
-    if (acct) acct.style.display = 'none';
+    try { AUTH = await api('/api/auth/status'); } catch (e) { /* 未登录时上面已跳走 */ }
+    await loadSrc();
+    try {
+      const s = await api('/api/settings');
+      S.settings = s.settings;
+      $('#ver').textContent = 'v' + s.version;
+    } catch (e) { /* 首次启动可能还没有设置 */ }
+    S.page = (!location.hash && SRC.local_ok === false) ? 'hosts' : pageFromHash();
+    const au = $('#acctUser');
+    if (au && AUTH && AUTH.user) au.textContent = AUTH.user;
+    // 客户端模式没有账号体系（只监听本机、不需要登录），退出按钮留着只会让人困惑。
+    // 用 style 而不是 hidden：.sidebar-acct 自己带了 display:flex，会盖掉 [hidden] 的 UA 样式。
+    if (AUTH && AUTH.no_auth) {
+      const acct = $('#sidebarAcct');
+      if (acct) acct.style.display = 'none';
+    }
+    renderNav();
+    render();
+    pollStart('home-events', 30000, () => {
+      if (S.page === 'home') loadHomeEvents().catch(() => {});
+    });
+  } finally {
+    loadHide();
   }
-  renderNav();
-  render();
-  pollStart('home-events', 30000, () => {
-    if (S.page === 'home') loadHomeEvents().catch(() => {});
-  });
 }
 
 /* 必须等所有 <script> 都执行完再首屏渲染：boot 里有 await，

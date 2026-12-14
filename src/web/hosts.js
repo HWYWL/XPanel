@@ -234,10 +234,12 @@ async function hcConnect(view) {
 
   btn.disabled = true;
   tip('正在连接 ' + host + '…');
+  loadShow('正在连接 ' + host + '…');
   let saved;
   try {
     saved = await api('/api/ssh/host/save', { method: 'POST', body: JSON.stringify(body) });
   } catch (err) {
+    loadHide();
     btn.disabled = false;
     tip('保存失败：' + err.message);
     return;
@@ -245,6 +247,7 @@ async function hcConnect(view) {
   try {
     await api('/api/host/select', { method: 'POST', body: JSON.stringify({ id: saved.id }) });
   } catch (err) {
+    loadHide();
     btn.disabled = false;
     // 主机已经存下了，只是这次没连上：卡片会以「连不上」出现，可以点重试
     tip('保存了，但连不上：' + err.message);
@@ -383,10 +386,15 @@ async function hcDoDelete(id, btn) {
 /* ---------------- 交互 ---------------- */
 async function hcOpen(id, page, btn) {
   if (!id) return;
+  const h = (HC.list || []).find((x) => x.id === id);
+  // 切数据源要真去 SSH 连一次（远端首次 1 秒上下），这段时间屏幕上得有个动静；
+  // 之后的整页重载会把遮罩带到新页面，由 boot()/render() 接着用。
+  loadShow(h ? '正在连接「' + h.name + '」…' : '正在连接主机…');
   if (btn) btn.disabled = true;
   try {
     await api('/api/host/select', { method: 'POST', body: JSON.stringify({ id }) });
   } catch (err) {
+    loadHide();
     if (btn) btn.disabled = false;
     toast('连不上：' + err.message, 4600);
     return;
@@ -411,7 +419,11 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'hc-refresh') {
     const view = $('#view');
-    if (view.dataset.page === 'hosts') hcRefresh(view, false);
+    if (view.dataset.page === 'hosts') {
+      // 手动刷新要给反馈：5 秒轮询那趟不转，免得列表一直在闪
+      loadShow('正在刷新主机状态…');
+      hcRefresh(view, false).finally(() => loadHide());
+    }
     return;
   }
   if (act === 'hc-open') {
@@ -439,12 +451,15 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (act === 'hc-retry') {
+    const h = (HC.list || []).find((x) => x.id === t.dataset.id);
+    loadShow(h ? '正在连接「' + h.name + '」…' : '正在连接主机…');
     t.disabled = true;
     try {
       await api('/api/host/select', { method: 'POST', body: JSON.stringify({ id: t.dataset.id }) });
       location.hash = '#/home';
       location.reload();
     } catch (err) {
+      loadHide();
       t.disabled = false;
       toast('还是连不上：' + err.message, 4600);
       const view = $('#view');

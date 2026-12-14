@@ -389,6 +389,54 @@ function toast(msg, ms = 2200) {
   t._t = setTimeout(() => t.classList.remove('show'), ms);
 }
 
+/* ---------------- 加载遮罩（屏幕中央转圈） ----------------
+   一次加载常常叠着好几层（切页 → 取主机卡片 → 切数据源连 SSH），用计数管：
+   谁 loadShow 谁 loadHide，最后一个走了才收起。
+   - 遮罩在 index.html 里就是显示着的：整页重载后 JS 还在解析时先看到转圈，
+     比先白屏一下再出内容好
+   - 130ms 内就回来的请求干脆不出现，免得一闪而过比没有更烦
+   - 已经出现的至少留 420ms，否则看起来像 "抖了一下"
+   - 文案取最后一次调用的：最内层那步最具体（如「正在连接 家里的 NAS…」） */
+const LOAD = { n: 0, at: Date.now(), showT: 0, hideT: 0 };
+
+function loadShow(text) {
+  LOAD.n++;
+  const mask = $('#loadMask');
+  if (!mask) return;
+  const txt = $('#loadTxt');
+  if (text && txt) txt.textContent = text;
+  clearTimeout(LOAD.hideT);
+  if (mask.classList.contains('on') || LOAD.showT) return;
+  LOAD.showT = setTimeout(() => {
+    LOAD.showT = 0;
+    if (LOAD.n <= 0) return;
+    mask.hidden = false;
+    // 先摘掉 hidden 再等一帧加 .on：否则浏览器会把首帧和显示合成一步，淡入不生效
+    requestAnimationFrame(() => {
+      mask.classList.add('on');
+      LOAD.at = Date.now();
+    });
+  }, 130);
+}
+
+function loadHide() {
+  LOAD.n = Math.max(0, LOAD.n - 1);
+  if (LOAD.n > 0) return;
+  clearTimeout(LOAD.showT);
+  LOAD.showT = 0;
+  const mask = $('#loadMask');
+  if (!mask) return;
+  const wait = mask.classList.contains('on') ? Math.max(0, 420 - (Date.now() - LOAD.at)) : 0;
+  clearTimeout(LOAD.hideT);
+  LOAD.hideT = setTimeout(() => {
+    if (LOAD.n > 0) return;
+    mask.classList.remove('on');
+    LOAD.hideT = setTimeout(() => {
+      if (LOAD.n === 0) mask.hidden = true;
+    }, 200);
+  }, wait);
+}
+
 function fileHint(page) {
   return (LAZY[page] || '页面脚本') + ' 没加载出来';
 }
@@ -462,6 +510,7 @@ async function render(forceAnim) {
   S.hash = location.hash;   // 记下这一趟画的是哪个 hash，hashchange 用它判断「只换了 tab」
   const view = $('#view');
   const fn = PAGES[page];
+  const pageName = (NAV_FLAT.find((n) => n.id === page) || {}).name || '页面';
   // dataset.page 是"当前这一屏是谁"，页面里的异步回调靠它判断自己是否已被切走，
   // 否则慢请求回来时会把内容盖到别的页面上（看起来就像自动跳回首页）。
   // forceAnim：脚本按需加载完成后会再渲染一次，这一趟也要重播入场，否则内容像"凭空出现"
@@ -473,13 +522,15 @@ async function render(forceAnim) {
   if (!fn && LAZY[page]) {
     /* 只有这一页用得到的脚本：进页面再取，取回来重新渲染 */
     view.innerHTML = skeleton(page);
+    loadShow('正在加载「' + pageName + '」…');
     lazyLoad(LAZY[page])
       .then(() => { if (S.page === page && PAGES[page]) render(true); })
       .catch(() => {
         if (S.page !== page) return;
         view.innerHTML = '<div class="card"><div class="card-head"><b>页面脚本没加载出来</b></div>' +
           '<div class="hint">' + fileHint(page) + '，检查网络后点侧边栏重试。</div></div>';
-      });
+      })
+      .finally(() => loadHide());
     return;
   }
   if (!fn) {
@@ -498,6 +549,11 @@ async function render(forceAnim) {
     renderNeedHost(view, NAV_FLAT.find((n) => n.id === page)?.name || '');
     return;
   }
+  // 只在真正换页时转圈：页内换 tab（?tab=）本来就没有中间的空白，转了反而像卡了
+  const busyText = page === 'hosts' ? '正在读取主机状态…'
+    : page === 'home' ? '正在读取主机数据…'
+      : '正在加载「' + pageName + '」…';
+  if (switched) loadShow(busyText);
   try {
     await fn(view);
     if (view.dataset.page === page) animateIn(view);
@@ -506,6 +562,8 @@ async function render(forceAnim) {
     view.innerHTML = `<div class="card"><div class="row">${ico('alert', 16)}<b>页面加载失败</b></div>
       <div class="tiny muted" style="margin-top:8px">${esc(e.message)}</div>
       <button class="btn btn-sm" style="margin-top:12px" data-act="reload">重试</button></div>`;
+  } finally {
+    if (switched) loadHide();
   }
 }
 
