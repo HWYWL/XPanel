@@ -69,8 +69,15 @@ Windows 和 macOS 上「本机」没有可读数据，这是预期行为，不�
 - 读数来自 `GET /api/hosts/overview`（`src/hostsview.go`），**不改变当前数据源**；
   切机器仍然是 `POST /api/host/select`，成功后才整页重载到 `#/home`
 - 后端给每台远端主机留住一条 SSH 连接（`connPool`，空闲 2 分钟回收），一次只跑一个脚本：
-  脚本里 `sleep 0.35` 采两次 `/proc/stat` 与 `/proc/net/dev` 算差值得出 CPU% 和收发速率，
-  内存取 `MemAvailable`，磁盘取 `df -P -k` 并剔掉 `/boot`、tmpfs 一类
+  脚本里等一个采样窗再取第二次 `/proc/stat` 与 `/proc/net/dev`，算差值得出 CPU% 和收发速率。
+  窗口 Linux 用**整秒**（和 htop 同量级，0.35 秒的窗在突发负载下会把 25% 读成 80%+），
+  macOS 用 0.35 秒（它的 CPU 来自 `top -l 2` 自己的 1 秒窗，这里只需给网速一个间隔）。
+  间隔由脚本用 `@@NAP` 报回来，Go 侧按报到值换算 —— **不能写死**：以前写死 0.35，
+  而 OpenWrt 的 busybox 没编 FANCY_SLEEP，`sleep 0.35` 会报 `invalid number` 立刻返回，
+  两次读数只差一两个 tick，CPU 就成了非 0 即 100%（实测 htop 25%、卡片满格红条），
+  网速也全错。`cardCPUPercent` 另外兜一道：总 tick 差 < 8 就判「没采准」，
+  沿用上一轮的值，绝不画假的 100%。内存取 `MemAvailable`，磁盘取 `df -P -k`
+  并剔掉 `/boot`、tmpfs 一类
 - 卡片缓存 4 秒（连不上的 15 秒），请求永远拿「旧值 + 后台补新」，一台慢机器不会卡住整页；
   同时最多连 8 台
 - 连接池按主机 id 存，但每条连接都记着 `用户@地址:端口`：改了 IP / 端口 / 账号就丢掉重连，

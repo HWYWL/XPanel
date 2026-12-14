@@ -104,3 +104,28 @@ func TestCardOSBrandFallsBackToLinux(t *testing.T) {
 		}
 	}
 }
+
+// OpenWrt 的 busybox sleep 不收小数，「sleep 0.35」立刻返回，两次 /proc/stat 只差
+// 一两个 tick。这种样本必须判成「没采准」，否则卡片会把满格 100% 画出来（实测 htop 25%）。
+func TestCardCPUPercentRejectsTooShortWindow(t *testing.T) {
+	if p := cardCPUPercent(cpuTimes{total: 1000, idle: 900}, cpuTimes{total: 1002, idle: 900}); p >= 0 {
+		t.Errorf("两个 tick 的样本应判无效，得到 %v", p)
+	}
+	// 4 核 1 秒 ≈ 400 tick，全都忙 → 100%，这是真的满载，要认
+	if p := cardCPUPercent(cpuTimes{total: 1000, idle: 100}, cpuTimes{total: 1400, idle: 100}); p != 100 {
+		t.Errorf("真的满载应算出 100，得到 %v", p)
+	}
+	// 4 核 1 秒，忙 100 tick → 25%（正是 htop 看到的量级）
+	if p := cardCPUPercent(cpuTimes{total: 1000, idle: 900}, cpuTimes{total: 1400, idle: 1200}); p < 24.9 || p > 25.1 {
+		t.Errorf("应算出 25%%，得到 %v", p)
+	}
+}
+
+func TestParseCPULineIgnoresGuest(t *testing.T) {
+	// guest / guest_nice 已经算在 user / nice 里，再加一遍会把空闲算成负的
+	s := "cpu  100 0 50 850 0 0 0 0 40 5"
+	got := parseCPULine(s)
+	if got.total != 1000 || got.idle != 850 {
+		t.Errorf("parseCPULine = %+v, 想要 total=1000 idle=850", got)
+	}
+}

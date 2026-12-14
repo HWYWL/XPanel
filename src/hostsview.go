@@ -5,7 +5,7 @@ package main
 // 和 /api/overview 的区别：那个只读「当前数据源」，每台机器的数据要靠切换才能看到；
 // 这里一次性把每台都探一遍，但不改变当前数据源——点卡片进哪台，是前端另外调的 host/select。
 //
-// 采集方式刻意做成一跳：连一台机器，跑一个脚本，脚本里 sleep 0.35 秒采两次 /proc/stat
+// 采集方式刻意做成一跳：连一台机器，跑一个脚本，脚本里等一小会儿再采第二次 /proc/stat
 // 与 /proc/net/dev，一次算出差分。多一次 SSH 会话就多一次认证，NAS / 路由器上很贵。
 // 连接按主机缓存复用（空闲 2 分钟回收），避免每 5 秒一次认证把 sshd 日志刷满。
 
@@ -40,6 +40,7 @@ type hostCard struct {
 	Online   bool           `json:"online"`
 	Err      string         `json:"err,omitempty"`
 	CPU      float64        `json:"cpu"`
+	CPUStale bool           `json:"-"` // 这一轮 CPU 采样没采准（两次读数太近），沿用上一轮的值
 	MemUsed  int64          `json:"mem_used"`
 	MemTotal int64          `json:"mem_total"`
 	MemPct   float64        `json:"mem_pct"`
@@ -151,7 +152,9 @@ func poolSweep() {
 
 /* ---------------- 采集脚本 ----------------
    只依赖 POSIX sh + busybox，OpenWrt / iStoreOS / Debian / Alpine 都能跑。
-   两段采样之间 sleep 0.35s：CPU 与网络速率都得靠两次读数相减。 */
+   两段采样之间要真等一下：CPU 与网络速率都得靠两次读数相减。
+   间隔秒数由脚本自己报（@@NAP），下面按报上来的数算，不能写死 ——
+   写死 0.35 而实际等了 1 秒时，网速会虚高近 3 倍。 */
 
 // hostCardScript 一张卡片要的全部读数。Linux/OpenWrt 走 /proc；
 // macOS 没有 /proc，用 sysctl / vm_stat / netstat 填出同样的段落格式，
@@ -180,7 +183,13 @@ if [ "$K" = "Darwin" ]; then
 else
   cat /proc/net/dev 2>/dev/null
 fi
-sleep 0.35
+# 采样窗：Linux 用整秒，和 htop / 首页同一个量级 —— 0.35 秒的窗在突发负载下
+# 会把 25% 读成 80%+；也顺带绕开「有的 busybox sleep 不收小数」的坑。
+# macOS 的 CPU 来自 top 自己的 1 秒窗，这里只需给网速一个间隔，0.35 秒即可。
+if [ "$K" = "Darwin" ]; then NAP=0.35; else NAP=1; fi
+sleep "$NAP"
+echo '@@NAP'
+echo "$NAP"
 echo '@@CPU2'
 if [ "$K" = "Darwin" ]; then
   # macOS 没有 kern.cp_time：top -l 2 的第二帧才是真占用（第一帧是开机以来的均值）。
@@ -319,8 +328,9 @@ func parseCPULine(s string) cpuTimes {
 
 func cardCPUPercent(s1, s2 cpuTimes) float64 {
 	dt := s2.total - s1.total
-	if dt <= 0 {
-		return 0
+	// 两次读数只差几 tick 时，结果只会是 0 或 100：这种样本不能用（-1 表示「没采准」）
+	if dt < 8 {
+		return -1
 	}
 	busy := dt - (s2.idle - s1.idle)
 	p := busy / dt * 100
@@ -816,11 +826,19 @@ func probeHost(h SshHost) hostCard {
 	}
 
 	c1, c2 := parseCPULine(sec["CPU1"]), parseCPULine(sec["CPU2"])
-	c.CPU = cardRound1(cardCPUPercent(c1, c2))
+	if p := cardCPUPercent(c1, c2); p >= 0 {
+		c.CPU = cardRound1(p)
+	} else {
+		c.CPUStale = true // 两次读数太近（采样没真等）：沿用上一轮的值，别把 100% 画上去
+	}
 
+	// 间隔按脚本自己报的数算：退回整秒时还按 0.35 除，网速会虚高近 3 倍
+	dt := 0.35
+	if f, err := strconv.ParseFloat(strings.TrimSpace(sec["NAP"]), 64); err == nil && f >= 0.1 && f <= 5 {
+		dt = f
+	}
 	rx1, tx1 := netBytes(sec["NET1"])
 	rx2, tx2 := netBytes(sec["NET2"])
-	const dt = 0.35
 	if rx2 >= rx1 {
 		c.Rx = (rx2 - rx1) / dt
 	}
@@ -915,6 +933,11 @@ func (s *cardState) probe(h SshHost) hostCard {
 		// 掉线那一轮采不到系统：沿用上一次认出来的图标，别让头像在能连/连不上之间换脸
 		if c.OS == "" && s.card.OS != "" {
 			c.OS, c.OSName, c.OSVer = s.card.OS, s.card.OSName, s.card.OSVer
+		}
+		// 这一轮两次采样挨太近、算不出 CPU：用上一轮的，别画个假的 100%
+		if c.CPUStale {
+			c.CPU = s.card.CPU
+			c.CPUStale = false
 		}
 		s.card, s.at, s.busy = c, time.Now(), false
 		s.mu.Unlock()
