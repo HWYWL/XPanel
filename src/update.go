@@ -23,19 +23,33 @@ import (
 	"time"
 )
 
-// 更新源是可配置的：XPanel 是通用项目，不该把版本检查写死到某个仓库。
-// XPANEL_UPDATE_REPO=owner/repo 才启用；没配就明确告诉用户「未配置」，而不是报网络错误。
+// 默认更新源是官方仓库：这是 XPanel 自己发的包，用户点「检查更新」就该能用，
+// 不该要求他先设一个环境变量。fork 或私有部署用 XPANEL_UPDATE_REPO=owner/repo
+// 覆盖；明确不想联网的（比如完全内网）设 XPANEL_UPDATE_REPO=off 关掉。
+//
+// 只有用户点按钮时才会发请求，没有任何后台轮询——所以默认开着不违反
+// 「面板本身不产生任何对外请求」那条。
+const defaultUpdateRepo = "HWYWL/XPanel"
+
 var (
 	updateRepoAPI  string
 	updateRepoAtom string
 	updateRepoPage string
+	updateRepoSlug string // owner/repo，前端拼 Releases 链接用
+	updateRepoOff  bool   // 被 XPANEL_UPDATE_REPO=off 显式关掉
 )
 
 func initUpdateRepo() {
 	repo := strings.TrimSpace(os.Getenv("XPANEL_UPDATE_REPO"))
-	if repo == "" {
+	switch strings.ToLower(repo) {
+	case "off", "none", "-", "0", "false":
+		updateRepoOff = true
 		return
 	}
+	if repo == "" {
+		repo = defaultUpdateRepo
+	}
+	updateRepoSlug = repo
 	updateRepoAPI = "https://api.github.com/repos/" + repo + "/releases/latest"
 	updateRepoAtom = "https://github.com/" + repo + "/releases.atom"
 	updateRepoPage = "https://github.com/" + repo + "/releases"
@@ -50,6 +64,7 @@ var (
 type updateInfo struct {
 	OK        bool   `json:"ok"`
 	Current   string `json:"current"`
+	Repo      string `json:"repo,omitempty"` // 前端用它拼「去 Releases」的链接，fork 才不会指回官方
 	Latest    string `json:"latest"`
 	Tag       string `json:"tag"`
 	URL       string `json:"url"`
@@ -97,7 +112,9 @@ func verCmp(a, b string) int {
 // 免得互相改 Timeout。
 func updateClient() *http.Client {
 	cli := httpClientFor(true)
-	cli.Timeout = 8 * time.Second
+	// 8s 对首次经代理连 GitHub 偏紧（DNS + TLS 握手，国内出口偶尔要 5s 以上），
+	// 但也不能太长：按钮转圈等 20 秒比失败还难受。
+	cli.Timeout = 12 * time.Second
 	return cli
 }
 
@@ -193,13 +210,13 @@ func (info *updateInfo) fromAtom() error {
 }
 
 func fetchLatestRelease() updateInfo {
-	info := updateInfo{Current: version}
+	info := updateInfo{Current: version, Repo: updateRepoSlug}
 	e1 := info.fromAPI()
 	if e1 == nil {
 		return info
 	}
 	// API 多半是被限流了，换 Atom：不是 API，不吃 60 次/小时的额度
-	info = updateInfo{Current: version}
+	info = updateInfo{Current: version, Repo: updateRepoSlug}
 	e2 := info.fromAtom()
 	if e2 == nil {
 		return info
@@ -211,18 +228,29 @@ func fetchLatestRelease() updateInfo {
 // apiUpdateCheck 带 10 分钟缓存：无论走哪条通道，用户连点几次「检查更新」
 // 都不该打十几次网络请求。
 func apiUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	// 成功的结果缓存 10 分钟；失败只缓存 30 秒——网络抖一下就让人等十分钟不能重试，
+	// 比不缓存还糟。
 	updMu.Lock()
-	if !updAt.IsZero() && time.Since(updAt) < 10*time.Minute {
-		v := updVal
-		updMu.Unlock()
-		ok(w, v)
-		return
+	if !updAt.IsZero() {
+		ttl := 10 * time.Minute
+		if !updVal.OK {
+			ttl = 30 * time.Second
+		}
+		if time.Since(updAt) < ttl {
+			v := updVal
+			updMu.Unlock()
+			ok(w, v)
+			return
+		}
 	}
 	updMu.Unlock()
 
 	if updateRepoAPI == "" {
-		ok(w, updateInfo{OK: false, Current: version,
-			Error: "未配置更新源。自建部署不需要在线检查更新；想启用就设 XPANEL_UPDATE_REPO=owner/repo 后重启"})
+		msg := "在线检查更新已关闭（XPANEL_UPDATE_REPO=off）"
+		if !updateRepoOff {
+			msg = "没有可用的更新源"
+		}
+		ok(w, updateInfo{OK: false, Current: version, Error: msg})
 		return
 	}
 	info := fetchLatestRelease()

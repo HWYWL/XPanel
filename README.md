@@ -215,7 +215,7 @@ sudo ./xpanel -listen 0.0.0.0:8686 -data /var/lib/xpanel
 | `XPANEL_SETUP_TOKEN` | 空 | 公网首启时用 `X-Setup-Token` 请求头授权设置 |
 | `XPANEL_VOL_ROOT` | `/` | 存储卷根（目录浏览器、清理范围的上界） |
 | `XPANEL_DOCKER_DIR` | `/var/lib/docker` | Docker 数据目录（用于从磁盘列表排除 overlay） |
-| `XPANEL_UPDATE_REPO` | 空 | `owner/repo` 才启用「检查更新」，自建部署默认不联网 |
+| `XPANEL_UPDATE_REPO` | `HWYWL/XPanel` | 「检查更新」对着哪个仓库的 Releases；fork 改成自己的，设 `off` 关掉在线检查 |
 
 ## 目录
 

@@ -10,7 +10,12 @@
 /* ---------------- 关于 ---------------- */
 /* 更新记录：新版本往数组头部加，页面只展示前 6 条，其余折叠 */
 const AB_LOG = [
-  ['1.0.0', '2026-12-11', 'XPanel 第一版：单二进制 Linux 服务器面板。系统总览、一键体检、硬件、硬盘、Docker、网络连接与工具、服务进程、威胁防护、清理、空间分析、SSH 终端全部内置；自带管理员登录与首次设置（bcrypt 存密码、会话 12 小时、失败 5 次锁 15 分钟），数据默认放 /var/lib/xpanel；检查更新走 XPANEL_UPDATE_REPO，自建部署默认不联网检查'],
+  ['1.2.0', '2026-12-14', '鸿蒙不再是壳：面板本体（同一份 Go 代码）编成 libxpanel.so 随 HAP 装进应用进程，打开就是面板——不用填地址、也不用另一台机器上跑着 XPanel；为跨过 musl 对 initial-exec TLS 的限制改用 android runtime 编译，顺带修正 NAPI 模块名与类型声明'],
+  ['1.1.1', '2026-12-14', '桌面客户端可开放局域网访问：手机/平板直接打开面板（可选访问密码，虚拟网卡地址不列出）；鸿蒙端打开直接进面板，不再要求填地址'],
+  ['1.1.0', '2026-12-14', '首屏改成「我的主机」多主机总览，卡片用发行版图标、行尾换编辑/删除；首页总览 32.8s → 2.4s；Docker 镜像更新检查走 registry v2 + 加速源；数据源提示条改通栏白条加分割线、重画 logo；标题栏跟面板同色、exe 自带图标；卡片 CPU 采样窗改为整秒，与 htop 对齐'],
+  ['1.0.2', '2026-12-13', 'Windows 出 NSIS 安装包（装到当前用户，不需要管理员，带开始菜单/桌面快捷方式与卸载器，CI 里走「装 → 检查 → 卸」自检）；Linux 桌面补 arm64；修 Windows 数据目录落在系统盘的问题'],
+  ['1.0.1', '2026-12-13', '桌面版改成开箱即用的客户端：Wails v3 统一三端窗口（Windows 用进程内 WebView2），macOS 出 .app/.dmg，Linux 桌面单独出包；Linux 服务器形态补 deb / rpm'],
+  ['1.0.0', '2026-12-11', 'XPanel 第一版：单二进制 Linux 服务器面板。系统总览、一键体检、硬件、硬盘、Docker、网络连接与工具、服务进程、威胁防护、清理、空间分析、SSH 终端全部内置；自带管理员登录与首次设置（bcrypt 存密码、会话 12 小时、失败 5 次锁 15 分钟），数据默认放 /var/lib/xpanel'],
 ];
 const AB = { d: null, all: false, checking: false };
 
@@ -268,11 +273,15 @@ document.addEventListener('click', async (e) => {
     if (btn) { btn.disabled = true; btn.innerHTML = ico('refresh', 13) + '检查中…'; }
     abNote('warn', '正在向 GitHub Releases 确认最新版本…');
     const cur = AB.d.version;
+    // 链接跟着后端返回的仓库走：fork 或自建部署设了 XPANEL_UPDATE_REPO 时，
+    // 不该把人引到官方仓库去下载一个跟自己不是一套的包
+    let relPage = 'https://github.com/HWYWL/XPanel/releases';
     try {
       // 首选 GitHub Releases：软件源收录不了第三方包，只有 Releases 才知道真实最新版
       const up = await api('/api/update/check').catch(() => null);
+      if (up && up.repo) relPage = 'https://github.com/' + up.repo + '/releases';
       if (up && up.ok) {
-        const rel = esc(up.url || 'https://github.com/HWYWL/XPanel/releases');
+        const rel = esc(up.url || relPage);
         if (up.newer) {
           abNote('warn', '发现新版本 v' + esc(up.latest) + '（当前 v' + esc(cur) + '，' +
             esc(up.published || '') + ' 发布）' +
@@ -281,14 +290,14 @@ document.addEventListener('click', async (e) => {
           abNote('ok', '已是最新版本 v' + esc(cur) + '（GitHub 最新 v' + esc(up.latest) + '）');
         }
       } else {
-        // 两条通道都没通（断网 / 被墙 / 代理不可用）：第三方包不会进软件源，比对没意义，直接给 Releases
+        // 两条通道都没通（断网 / 被墙 / 代理不可用），或者用户主动关了在线检查
         const why = (up && up.error) ? up.error : 'GitHub 不可达';
-        abNote('info', '暂时没法在线比对版本（' + esc(why) + '）。不影响本地使用，' +
-          '新版本都在 <a href="https://github.com/HWYWL/XPanel/releases" target="_blank" rel="noopener">Releases</a>。');
+        abNote('info', esc(why) + '。不影响本地使用，新版本都在 ' +
+          `<a href="${esc(relPage)}" target="_blank" rel="noopener">Releases</a>。`);
       }
     } catch (err) {
       abNote('err', '检查更新失败：' + esc(err.message) + '。不影响本地使用，也可以直接看' +
-        '<a href="https://github.com/HWYWL/XPanel/releases" target="_blank" rel="noopener">Releases</a>');
+        `<a href="${esc(relPage)}" target="_blank" rel="noopener">Releases</a>`);
     } finally {
       AB.checking = false;
       if (btn) { btn.disabled = false; btn.innerHTML = old; }

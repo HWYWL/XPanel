@@ -277,8 +277,24 @@ Windows 的矩阵调 `scripts/package-windows.sh` + `packaging/windows/xpanel.ns
 某个版本永远没出包。
 
 鸿蒙 HAP 依赖 DevEco SDK 与签名证书，CI 里编不了，改为把本机构建好的
-`harmony/release/xpanel-harmony-unsigned.hap` 提交进仓库、由 CI 挂到 Release；
-换壳代码时才需要重打，刷新步骤见 `harmony/release/README.md`。
+`harmony/release/xpanel-harmony-unsigned.hap` 提交进仓库、由 CI 挂到 Release。
+注意从 1.2.0 起 HAP 里**带着面板本体**（`libs/arm64-v8a/libxpanel.so`），
+所以 `src/` 任何改动都要本机重打一次，不再是「只有改壳才需要重打」；
+刷新步骤见 `harmony/release/README.md`。
+
+## 面板自身的检查更新（`src/update.go`）
+
+默认对着官方仓库 `HWYWL/XPanel` 的 Releases 比对，`XPANEL_UPDATE_REPO=owner/repo`
+覆盖、设 `off` 关掉。只有用户点「检查更新」才发请求，没有后台轮询——所以默认开着
+不违反「面板本身不产生任何对外请求」。
+
+两条通道，先 API 后 Atom：`api.github.com/.../releases/latest` 信息最全，但未带 token
+时按 IP 限流（每小时 60 次），代理后面的共享出口很容易撞上 403；这时退到
+`github.com/.../releases.atom`——普通 Atom feed，不吃 API 额度，只要有网就能拿到
+最新 tag。结果缓存 10 分钟，用户连点几次按钮不会打出十几次请求。
+
+返回体里带 `repo`，前端用它拼「去下载 / Releases」的链接：fork 之后设了自己的
+`XPANEL_UPDATE_REPO`，就不该把人引到官方仓库去下一个跟自己不是一套的包。
 
 ## Docker 镜像更新检查（`src/dkupd.go`）
 
