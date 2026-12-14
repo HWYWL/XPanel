@@ -5063,10 +5063,13 @@ table.tb tbody tr { transition: background-color .14s var(--ease-soft); }
 .hc-av {
   flex: 0 0 auto; width: 38px; height: 38px; border-radius: 11px;
   display: grid; place-items: center;
-  background: var(--brand-weak); color: var(--brand);
-  font-size: 16px; font-weight: 700;
+  background: var(--card); border: 1px solid var(--border);
+  color: var(--brand); font-size: 16px; font-weight: 700;
 }
-.hc.off .hc-av { background: var(--sunken); color: var(--text-4); }
+.hc-av img { display: block; width: 22px; height: 22px; }
+.hc.cur .hc-av { border-color: var(--brand-line); }
+.hc.off .hc-av { background: var(--sunken); color: var(--text-4); border-color: transparent; }
+.hc.off .hc-av img { opacity: .45; filter: grayscale(1); }
 .hc-id { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .hc-name {
   font-size: 14px; font-weight: 600; color: var(--text);
@@ -5109,12 +5112,6 @@ table.tb tbody tr { transition: background-color .14s var(--ease-soft); }
 .hc-nr em { font-style: normal; font-size: 11px; color: var(--text-4); }
 
 .hc-side { display: flex; align-items: center; gap: 6px; }
-.hc-btn {
-  width: 30px; height: 30px; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--card); color: var(--text-2);
-  display: grid; place-items: center; cursor: pointer;
-}
-.hc-btn:hover { color: var(--brand); border-color: var(--brand-line); }
 .hc-go { display: grid; place-items: center; width: 20px; color: var(--text-4); }
 
 .hc-off {

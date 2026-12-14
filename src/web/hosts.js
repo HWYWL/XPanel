@@ -65,8 +65,6 @@ function hcBody(h) {
     </div>
   </div>
   <div class="hc-side">
-    <button class="hc-btn" data-act="hc-open-page" data-page="term" data-id="${esc(h.id)}" title="SSH 终端">${ico('terminal', 14)}</button>
-    <button class="hc-btn" data-act="hc-open-page" data-page="disk" data-id="${esc(h.id)}" title="硬盘存储">${ico('disk', 14)}</button>
     <span class="hc-go">${ico('right', 14)}</span>
   </div>`;
 }
@@ -76,9 +74,12 @@ function hcRowClass(h) {
 }
 
 function hcRowInner(h) {
-  const av = esc((h.name || '?').trim().charAt(0).toUpperCase() || '?');
+  // 头像优先用发行版官方图标（后端从 /etc/os-release 认出来的），认不出来才退回首字母
+  const av = h.os
+    ? `<span class="hc-av" title="${esc(h.os_name || h.os)}"><img src="assets/os/${esc(h.os)}.svg" alt="" width="22" height="22"></span>`
+    : `<span class="hc-av">${esc((h.name || '?').trim().charAt(0).toUpperCase() || '?')}</span>`;
   return `<div class="hc-lead">
-      <span class="hc-av">${av}</span>
+      ${av}
       <span class="hc-id">
         <b class="hc-name">${esc(h.name)}</b>
         <em class="hc-addr mono">${esc(h.addr)}${h.user && h.kind !== 'local' ? ' · ' + esc(h.user) : ''}${h.current ? '<span class="chip ok hc-cur">当前</span>' : ''}</em>
@@ -319,10 +320,6 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'hc-open') {
     hcOpen(t.dataset.id, 'home', t);
-    return;
-  }
-  if (act === 'hc-open-page') {
-    hcOpen(t.dataset.id, t.dataset.page, t);
     return;
   }
   if (act === 'hc-retry') {

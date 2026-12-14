@@ -49,6 +49,8 @@ type hostCard struct {
 	Kernel   string         `json:"kernel,omitempty"`
 	Uptime   int64          `json:"uptime,omitempty"`
 	Load     string         `json:"load,omitempty"`
+	OS       string         `json:"os,omitempty"`      // 卡片头像用的系统图标名（assets/os/<OS>.svg）
+	OSName   string         `json:"os_name,omitempty"` // 发行版全名，鼠标悬停时给个准话
 	ProbeMS  int64          `json:"probe_ms,omitempty"`
 }
 
@@ -138,6 +140,12 @@ echo '@@MEM'
 grep -E '^(MemTotal|MemAvailable|MemFree|Buffers|Cached):' /proc/meminfo 2>/dev/null
 echo '@@DF'
 df -P -k 2>/dev/null
+echo '@@OS'
+uname -s 2>/dev/null
+if [ -r /etc/os-release ]; then . /etc/os-release 2>/dev/null; fi
+echo "id=$ID"
+echo "like=$ID_LIKE"
+echo "name=$PRETTY_NAME"
 echo '@@END'
 `
 
@@ -372,6 +380,114 @@ func cardSortDisks(d []hostCardDisk) {
 
 func cardRound1(v float64) float64 { return float64(int64(v*10+0.5)) / 10 }
 
+/* ---------------- 系统图标 ----------------
+   卡片头像用发行版的官方图标（文件在 web/assets/os/）。/etc/os-release 的 ID 优先；
+   没有自己图标的发行版（Armbian、iStoreOS 这类）退回 ID_LIKE 的家系，
+   再不行就 Tux —— 总比显示名字首字母有信息量。 */
+
+func osBrandByID(id string) string {
+	switch id {
+	case "ubuntu", "pop", "pop-os", "elementary", "zorin", "linuxmint", "kali", "deepin", "uos", "kylin":
+		return "ubuntu"
+	case "debian", "raspbian":
+		return "debian"
+	case "fedora":
+		return "fedora"
+	case "rhel", "redhat":
+		return "redhat"
+	case "centos":
+		return "centos"
+	case "rocky":
+		return "rocky"
+	case "almalinux", "alma":
+		return "alma"
+	case "opensuse", "opensuse-leap", "opensuse-tumbleweed", "opensuse-slowroll", "suse", "sles":
+		return "opensuse"
+	case "alpine":
+		return "alpine"
+	case "arch", "archarm", "manjaro", "endeavouros":
+		return "arch"
+	case "freebsd":
+		return "freebsd"
+	case "windows":
+		return "windows"
+	case "amzn", "amazonlinux":
+		return "amazonlinux"
+	case "ol", "oraclelinux":
+		return "oraclelinux"
+	case "mariner", "azurelinux":
+		return "azurelinux"
+	case "alinux", "aliyun", "alibabacloudlinux":
+		return "alibabacloudlinux"
+	case "tlinux", "tencentos":
+		return "tencentos"
+	case "openwrt", "lede", "immortalwrt", "istoreos", "qwrt":
+		return "openwrt"
+	case "armbian":
+		return "armbian"
+	case "linux", "gnu/linux":
+		return "linux"
+	}
+	return ""
+}
+
+func cardOSBrand(kernel, id, like, name string) string {
+	// Armbian 的 os-release 写的是 ID=debian（它就是 Debian 重打包），
+	// 只有 PRETTY_NAME 里留着 Armbian；OpenWrt 系同理，先看名字再看 ID。
+	low := strings.ToLower(name)
+	switch {
+	case strings.Contains(low, "armbian"):
+		return "armbian"
+	case strings.Contains(low, "openwrt"), strings.Contains(low, "istoreos"),
+		strings.Contains(low, "qwrt"), strings.Contains(low, "immortalwrt"), strings.Contains(low, "lede"):
+		return "openwrt"
+	}
+	if b := osBrandByID(id); b != "" {
+		return b
+	}
+	for _, k := range strings.FieldsFunc(like, func(r rune) bool { return r == ' ' || r == ',' }) {
+		if b := osBrandByID(k); b != "" {
+			return b
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(kernel)) {
+	case "freebsd", "openbsd", "netbsd":
+		return "freebsd"
+	case "windows", "mingw", "cygwin":
+		return "windows"
+	case "linux":
+		return "linux"
+	}
+	return "" // 认不出来就还是首字母，不硬凑一个图标
+}
+
+// cardOS 读 @@OS 段：一行 uname -s，之后是 os-release 里挑出来的三个键
+func cardOS(sec string) (kernel, id, like, name string) {
+	for i, line := range strings.Split(sec, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		if i == 0 && !strings.Contains(t, "=") {
+			kernel = t
+			continue
+		}
+		k, v, ok := strings.Cut(t, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "id":
+			id = strings.ToLower(v)
+		case "like":
+			like = strings.ToLower(v)
+		case "name":
+			name = v
+		}
+	}
+	return
+}
+
 /* ---------------- 单台采集 ---------------- */
 
 // probeHost 连上（或复用）一台主机，取回一张卡片。失败时返回带 Err 的卡片而不是 error：
@@ -464,6 +580,12 @@ func probeHost(h SshHost) hostCard {
 	if c.Disks == nil {
 		c.Disks = []hostCardDisk{}
 	}
+
+	if osSec, ok := sec["OS"]; ok {
+		k, id, like, name := cardOS(osSec)
+		c.OS = cardOSBrand(k, id, like, name)
+		c.OSName = name
+	}
 	return c
 }
 
@@ -520,6 +642,10 @@ func (s *cardState) probe(h SshHost) hostCard {
 
 	finish := func(c hostCard) {
 		s.mu.Lock()
+		// 掉线那一轮采不到系统：沿用上一次认出来的图标，别让头像在能连/连不上之间换脸
+		if c.OS == "" && s.card.OS != "" {
+			c.OS, c.OSName = s.card.OS, s.card.OSName
+		}
 		s.card, s.at, s.busy = c, time.Now(), false
 		s.mu.Unlock()
 	}

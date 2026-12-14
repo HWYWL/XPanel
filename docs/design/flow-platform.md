@@ -50,8 +50,12 @@ Windows 和 macOS 上「本机」没有可读数据，这是预期行为，不�
 
 桌面客户端没有「本机」可看，所以首屏不是面板而是主机列表，`#/hosts` 是它的落地路由：
 
-- 一行一台机器：标识块、名字与地址、CPU / 内存 / 磁盘 / 网络四列读数（细条 + 数值），
-  右侧两个快捷入口（SSH 终端、硬盘存储）。点整行进那台机器的面板
+- 一行一台机器：系统图标、名字与地址、CPU / 内存 / 磁盘 / 网络四列读数（细条 + 数值），
+  行尾只有一个「›」。点整行进那台机器的面板
+- 图标是发行版官方 logo（`src/web/assets/os/*.svg`，来自 XTerm 的图标集）：
+  `@@OS` 段读 `/etc/os-release` 的 `ID` / `ID_LIKE` / `PRETTY_NAME`，Armbian、iStoreOS 这类
+  写的是 `ID=debian` / `ID=openwrt`，所以先看 `PRETTY_NAME` 再退回 `ID`、`ID_LIKE`，
+  认不出来才用名字首字母。鼠标悬停在图标上是发行版全名
 - 读数来自 `GET /api/hosts/overview`（`src/hostsview.go`），**不改变当前数据源**；
   切机器仍然是 `POST /api/host/select`，成功后才整页重载到 `#/home`
 - 后端给每台远端主机留住一条 SSH 连接（`connPool`，空闲 2 分钟回收），一次只跑一个脚本：
