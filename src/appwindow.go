@@ -3,12 +3,27 @@
 package main
 
 import (
+	_ "embed"
 	"io"
 	"log"
 	"os"
 	"runtime"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+// 窗口图标兜底：正常情况下图标已经编进 exe 的资源里（src/rsrc_windows_*.syso，
+// 组 ID 3 —— Wails 就是按这个 ID 去读的），开发时 `go run` 没有资源，就用这张。
+//go:embed web/assets/logo.png
+var appIconPNG []byte
+
+// 标题栏跟面板同一套颜色：白底 + 深灰字 + 极浅描边。
+// 系统默认那条灰白跟应用里的白侧栏、白卡片拼在一起像贴了两块纸，所以用 DWM 的
+// caption / 文字 / 边框三个属性盖掉。值按 Windows 的 COLORREF 排：#RRGGBB → 0x00BBGGRR。
+var (
+	winCapBg   = uint32(0x00FFFFFF) // #ffffff：与侧栏、卡片同色
+	winCapInk  = uint32(0x001F1814) // #14181f：与正文同色
+	winCapLine = uint32(0x00ECE5E2) // #e2e5ec：与分隔线同色
 )
 
 // windowSupported 带 window 标签构建的产物才有内嵌窗口。
@@ -38,12 +53,30 @@ func runAppWindow(url, title string) error {
 	app := application.New(application.Options{
 		Name:        "XPanel",
 		Description: "服务器面板客户端",
+		Icon:        appIconPNG,
 	})
+	// 四个状态给同一套颜色：Wails 只在建窗和系统主题变化时重算一次，
+	// 建窗那一刻窗口还没在前台，若给它「失焦」那套，标题会一直是灰的。
+	chrome := &application.WindowTheme{
+		TitleBarColour:  &winCapBg,
+		TitleTextColour: &winCapInk,
+		BorderColour:    &winCapLine,
+	}
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:  title,
 		URL:    url,
 		Width:  1360,
 		Height: 880,
+		Windows: application.WindowsWindow{
+			// 面板只有浅色一套，别跟着系统深色把标题栏和边框弄成黑的
+			Theme: application.Light,
+			CustomTheme: application.ThemeSettings{
+				LightModeActive:   chrome,
+				LightModeInactive: chrome,
+				DarkModeActive:    chrome,
+				DarkModeInactive:  chrome,
+			},
+		},
 	})
 	return app.Run()
 }

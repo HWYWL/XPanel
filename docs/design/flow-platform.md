@@ -112,6 +112,18 @@ Windows 和 macOS 上「本机」没有可读数据，这是预期行为，不�
 - 窗口模式下日志除 stderr 外再写一份 `<数据目录>/xpanel.log`：Windows 产物带 `-H windowsgui`，
   没有控制台接得住 `log.Printf`
 - 尺寸/标题在 `WebviewWindowOptions` 里改（当前 1360×880、标题 `XPanel`）
+- **标题栏跟面板同一套颜色**：`Windows.CustomTheme` 把 caption / 标题文字 / 边框分别设成
+  `#ffffff` / `#14181f` / `#e2e5ec`（DWM 用的是 COLORREF：`#RRGGBB → 0x00BBGGRR`），
+  系统默认那条浅灰跟应用的白侧栏、白卡片拼在一起像贴了两块纸。四个状态（明/暗 ×
+  激活/失焦）给同一套色值：Wails 只在建窗和系统主题变化时重算一次，建窗那刻窗口还没在前台，
+  给它「失焦」那套标题会一直是灰的。`Theme: Light` 固定浅色，面板没有深色版
+- **exe 自带图标**：`src/rsrc_windows_amd64.syso` / `_arm64.syso` 里是 RT_GROUP_ICON **ID 3**
+  （Windows 的「应用主图标」惯例，Wails 建窗时 `NewIconFromResource(module, 3)` 就是按这个 ID 读的）。
+  没有这段资源时资源管理器、任务栏、Alt-Tab、标题栏全都显示系统的默认空图标——
+  之前就是空的。生成器在 `scripts/winres/`（`make winres`），产物入库，正常构建不用跑；
+  换了 `packaging/windows/xpanel.ico` 才要重跑。`application.Options.Icon` 另外塞了一份
+  `web/assets/logo.png` 兜底（`go run` 没资源时窗口图标也不空）。安装包的快捷方式图标
+  仍由 NSIS 的 `-DICON` 指定，和 exe 里的是同一张图
 
 ## 鸿蒙客户端
 
