@@ -8,6 +8,18 @@ sudo ./scripts/install.sh        # 装二进制 + systemd unit 并启动
 # 浏览器打开 http://<服务器IP>:8686，首次访问设置管理员账号
 ```
 
+## 界面预览
+
+Windows / macOS / Linux 桌面版是同一套界面，下图是客户端连上一台 Linux 主机后的样子：
+
+| 首页总览 | 一键体检 |
+|:---:|:---:|
+| <img src="docs/images/pc-overview.jpg" width="440" alt="首页总览"> | <img src="docs/images/pc-checkup.jpg" width="440" alt="一键体检"> |
+| **Docker** | **硬件信息** |
+| <img src="docs/images/pc-docker.jpg" width="440" alt="Docker"> | <img src="docs/images/pc-hardware.jpg" width="440" alt="硬件信息"> |
+| **SSH 终端** | **鸿蒙手机 / 平板** |
+| <img src="docs/images/pc-terminal.jpg" width="440" alt="SSH 终端"> | 同一套前端，<br>布局随屏幕宽度自适应 |
+
 ## 它做什么
 
 | 分组 | 页面 |
@@ -223,6 +235,7 @@ sudo ./xpanel -listen 0.0.0.0:8686 -data /var/lib/xpanel
 src/            Go 源码：main.go 注册路由与启动采样协程，其余按页面分文件
 src/web/        前端（原生 JS，无构建）：app.js 骨架 + 每页一个脚本
 docs/design/    视觉、认证、数据源与跨平台规范（改界面前先读）
+docs/images/    README 里的界面预览图
 scripts/        install.sh / uninstall.sh / 前端全局重名检查
 systemd/        xpanel.service 模板
 ```
