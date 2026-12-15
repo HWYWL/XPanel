@@ -17,7 +17,7 @@
 .DS_Store
 
 # Go
-vendor/
+/vendor/
 
 # 鸿蒙客户端（源码入库，构建产物与本机路径不入库）
 /harmony/local.properties
