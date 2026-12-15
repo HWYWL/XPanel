@@ -579,7 +579,16 @@ func failedServices() []string {
 	return names
 }
 
+// apt list --upgradable 在 Debian 系上要跑一小会儿，安全页和体检都会问，
+// 60 秒内复用上一次的结果
 func upgradableCount() int {
+	if v, ok := cached("aptupd", 60*time.Second, func() any { return upgradableCountRaw() }).(int); ok {
+		return v
+	}
+	return 0
+}
+
+func upgradableCountRaw() int {
 	out, err := runCmd("apt", "list", "--upgradable")
 	if err != nil || out == "" {
 		return 0
@@ -593,7 +602,15 @@ func upgradableCount() int {
 	return n
 }
 
+// 僵尸进程数要拉一遍 /proc/<pid>/stat，安全页与体检都会问，3 秒内共用
 func zombieCount() int {
+	if v, ok := cached("zombie", 3*time.Second, func() any { return zombieCountRaw() }).(int); ok {
+		return v
+	}
+	return 0
+}
+
+func zombieCountRaw() int {
 	n := 0
 	for _, s := range strings.Split(procStatDump(), "\n") {
 		if i := strings.LastIndex(s, ")"); i > 0 {

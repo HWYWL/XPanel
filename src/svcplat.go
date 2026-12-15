@@ -29,20 +29,32 @@ func svcAutoPlat() []SvcAuto {
 
 /* ---------------- OpenWrt / procd ---------------- */
 
+// svcAutoProcd 一次远端调用拿回「开机自启列表 + 运行状态」。
+//
+// 以前的写法是 for f in /etc/init.d/*; do "$f" enabled; done：每个脚本 fork 一次
+// shell，一台 OpenWrt 上 60 多个脚本就是 60 多次 fork，实测近 2 秒。而 rc.common 的
+// enabled() 判的只是 /etc/rc.d/S<START><名字>（以及 K<STOP><名字>）软链在不在，
+// 这里直接用 awk 把 START/STOP 读出来、在 shell 里测软链，零 fork。
 func svcAutoProcd() []SvcAuto {
-	const script = `for f in /etc/init.d/*; do
-  [ -x "$f" ] || continue
-  n=${f##*/}
-  if "$f" enabled >/dev/null 2>&1; then en=1; else en=0; fi
-  echo "$n|$en"
-done`
-	out, err := runCmd("sh", "-c", script)
-	if err != nil {
-		return nil
-	}
-	running := procdRunning()
+	const script = `set --
+for f in /etc/init.d/*; do [ -x "$f" ] && set -- "$@" "$f"; done
+[ $# -gt 0 ] || exit 0
+awk 'FNR==1 { if (n != "") printf "%s|%s|%s\n", n, st, sp; n=FILENAME; sub(".*/","",n); st=""; sp="" }
+/^START=/ { s=substr($0,7); sub(/[^0-9].*/,"",s); st=s }
+/^STOP=/ { s=substr($0,6); sub(/[^0-9].*/,"",s); sp=s }
+END { if (n != "") printf "%s|%s|%s\n", n, st, sp }' "$@" | while IFS='|' read -r n st sp; do
+  en=1
+  if [ -n "$st" ]; then set -- "/etc/rc.d/S${st}${n}"; [ -L "$1" ] || en=0; fi
+  if [ "$en" = 1 ] && [ -n "$sp" ]; then set -- "/etc/rc.d/K${sp}${n}"; [ -L "$1" ] || en=0; fi
+  printf '%s|%s\n' "$n" "$en"
+done
+echo '@@UBUS'
+ubus call service list 2>/dev/null || true`
+	out, _ := runCmd("sh", "-c", script)
+	list, ubus, _ := strings.Cut(out, "@@UBUS")
+	running := procdRunningJSON(ubus)
 	var res []SvcAuto
-	for _, line := range strings.Split(out, "\n") {
+	for _, line := range strings.Split(list, "\n") {
 		f := strings.Split(strings.TrimSpace(line), "|")
 		if len(f) < 2 || f[0] == "" {
 			continue
@@ -70,12 +82,12 @@ done`
 	return res
 }
 
-// procdRunning 问一次 ubus：service list 的 JSON 里每个服务有 instances，
-// 任一实例 running 且带 pid 就算在跑。ubus 不可用就返回空表（状态显示 stopped）。
-func procdRunning() map[string]string {
+// procdRunningJSON 解析 ubus service list 的 JSON：每个服务有 instances，
+// 任一实例 running 且带 pid 就算在跑。解析不了就返回空表（状态显示 stopped）。
+func procdRunningJSON(b string) map[string]string {
 	out := map[string]string{}
-	b, err := runCmd("ubus", "call", "service", "list")
-	if err != nil || b == "" {
+	b = strings.TrimSpace(b)
+	if b == "" {
 		return out
 	}
 	var raw map[string]struct {
@@ -96,6 +108,15 @@ func procdRunning() map[string]string {
 		}
 	}
 	return out
+}
+
+// procdRunning 问一次 ubus（给不打包 enabled 的调用方用）
+func procdRunning() map[string]string {
+	b, err := runCmd("ubus", "call", "service", "list")
+	if err != nil {
+		return map[string]string{}
+	}
+	return procdRunningJSON(b)
 }
 
 /* ---------------- macOS / launchd ---------------- */

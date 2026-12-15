@@ -241,6 +241,15 @@ func resetSamplesForSource() {
 		ovConns.reset()
 		ovProcs.reset()
 	}
+	portsTTL.reset()
+	connsTTL.reset()
+	cacheReset()
+	hwCacheMu.Lock()
+	hwCacheVal, hwCacheAt, hwCacheGen = nil, time.Time{}, 0
+	hwCacheMu.Unlock()
+	ifaceMetaMu.Lock()
+	ifaceMetaVal, ifaceMetaAt, ifaceMetaGen = nil, time.Time{}, 0
+	ifaceMetaMu.Unlock()
 	ovMu.Lock()
 	ovVal, ovAt, ovBusy = nil, time.Time{}, false
 	ovMu.Unlock()

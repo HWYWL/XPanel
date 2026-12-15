@@ -209,19 +209,49 @@ func (info *updateInfo) fromAtom() error {
 	return nil
 }
 
+// fetchLatestRelease 两条通道并发问，谁先成功用谁。
+//
+// 以前是先 API 再 Atom 串着等：API 被限流、被墙或者 TLS 握手超时时，用户要瞪着
+// 按钮转 12 秒才轮到备用通道，而 Atom 往往一两秒就能回来。
 func fetchLatestRelease() updateInfo {
-	info := updateInfo{Current: version, Repo: updateRepoSlug}
-	e1 := info.fromAPI()
-	if e1 == nil {
-		return info
+	base := updateInfo{Current: version, Repo: updateRepoSlug}
+	apiCh := make(chan updateInfo, 1)
+	atomCh := make(chan updateInfo, 1)
+	go func() {
+		info := base
+		if err := info.fromAPI(); err != nil {
+			info.Error = err.Error()
+		}
+		apiCh <- info
+	}()
+	go func() {
+		info := base
+		if err := info.fromAtom(); err != nil {
+			info.Error = err.Error()
+		}
+		atomCh <- info
+	}()
+
+	var apiInfo, atomInfo updateInfo
+	for gotAPI, gotAtom := false, false; !(gotAPI && gotAtom); {
+		select {
+		case r := <-apiCh:
+			apiInfo, gotAPI = r, true
+			if r.OK {
+				return r
+			}
+			apiCh = nil
+		case r := <-atomCh:
+			atomInfo, gotAtom = r, true
+			if r.OK {
+				return r
+			}
+			atomCh = nil
+		}
 	}
-	// API 多半是被限流了，换 Atom：不是 API，不吃 60 次/小时的额度
-	info = updateInfo{Current: version, Repo: updateRepoSlug}
-	e2 := info.fromAtom()
-	if e2 == nil {
-		return info
-	}
-	info.Error = "GitHub " + e1.Error() + "；备用通道也失败：" + e2.Error()
+	// 两条通道都失败了：把两边的错误都带上（API 多半是被限流）
+	info := base
+	info.Error = "GitHub " + apiInfo.Error + "；备用通道也失败：" + atomInfo.Error
 	return info
 }
 

@@ -315,6 +315,50 @@ func ncIsWildcard(host string) bool {
 	return host == "" || host == "*" || host == "0.0.0.0" || host == "::" || host == "::*"
 }
 
+// 本机网卡地址集合，30 秒内复用。net.Interfaces() 在 Windows / macOS 上一次要几毫秒到几十毫秒，
+// 而 ncConns 会对每一条公网连接都问一遍：上百条连接就是十几秒，网络页每 2 秒刷一次必卡死。
+var (
+	ncSelfMu sync.Mutex
+	ncSelfIP map[string]bool
+	ncSelfAt time.Time
+)
+
+func ncSelfAddrs() map[string]bool {
+	ncSelfMu.Lock()
+	if ncSelfIP != nil && time.Since(ncSelfAt) < 30*time.Second {
+		m := ncSelfIP
+		ncSelfMu.Unlock()
+		return m
+	}
+	ncSelfMu.Unlock()
+
+	ips := map[string]bool{}
+	if ifs, err := net.Interfaces(); err == nil {
+		for _, i := range ifs {
+			addrs, err := i.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, a := range addrs {
+				var ip net.IP
+				switch v := a.(type) {
+				case *net.IPNet:
+					ip = v.IP
+				case *net.IPAddr:
+					ip = v.IP
+				}
+				if ip != nil {
+					ips[ip.String()] = true
+				}
+			}
+		}
+	}
+	ncSelfMu.Lock()
+	ncSelfIP, ncSelfAt = ips, time.Now()
+	ncSelfMu.Unlock()
+	return ips
+}
+
 // ncAddrSelf 判断某个地址是不是本机自己的地址（回环或任一网卡地址）
 func ncAddrSelf(ip string) bool {
 	p := net.ParseIP(ip)
@@ -324,22 +368,7 @@ func ncAddrSelf(ip string) bool {
 	if p.IsLoopback() || p.IsUnspecified() {
 		return true
 	}
-	ifs, err := net.Interfaces()
-	if err != nil {
-		return false
-	}
-	for _, i := range ifs {
-		addrs, err := i.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.Equal(p) {
-				return true
-			}
-		}
-	}
-	return false
+	return ncSelfAddrs()[p.String()]
 }
 
 func ncKind(port int, proc string) string {
@@ -393,55 +422,22 @@ func ncStateHalfOpen(st string) bool {
 
 /* ---------------- 监听端口 ---------------- */
 
-func ncListens() []NCListen {
-	out, err := ssRun("-tulnpH")
-	if err != nil {
-		return []NCListen{}
-	}
-	rows := []NCListen{}
-	for _, line := range strings.Split(out, "\n") {
-		f := strings.Fields(line)
-		if len(f) < 5 {
-			continue
-		}
-		host, port := ncSplitAddr(f[4])
-		if port == 0 {
-			continue
-		}
-		proc := ""
-		if m := ncProcRe.FindStringSubmatch(line); len(m) > 1 {
-			proc = m[1]
-		}
-		reach := "lan"
-		if ncIsWildcard(host) {
-			reach = "public"
-		} else if strings.HasPrefix(host, "127.") || host == "::1" {
-			reach = "local"
-		}
-		rows = append(rows, NCListen{Proto: f[0], Addr: f[4], Port: port, Process: proc, Reach: reach})
-	}
-	return rows
-}
-
-/* ---------------- 连接采集 ---------------- */
-
-func ncConns(listens []NCListen) []NCConn {
+// ncCapture 一次 ss 调用同时拿到监听端口和连接。
+// 以前 ncListens 与 ncConns 各跑一次 ss：远端模式下是两条 SSH 往返，还要在目标机上
+// 把 /proc 扫两遍；而 -tunapH 的输出本来就同时包含 LISTEN 与 UNCONN 行，拆一次就够。
+func ncCapture() ([]NCListen, []NCConn) {
+	listens := []NCListen{}
+	conns := []NCConn{}
 	out, err := ssRun("-tunapH")
 	if err != nil {
-		return []NCConn{}
+		return listens, conns
 	}
-	reachByPort := map[int]string{}
-	procByPort := map[int]string{}
-	for _, l := range listens {
-		old, ok := reachByPort[l.Port]
-		if !ok || (old == "lan" && l.Reach == "public") || (old == "local" && l.Reach != "local") {
-			reachByPort[l.Port] = l.Reach
-		}
-		if l.Process != "" {
-			procByPort[l.Port] = l.Process
-		}
+	type ssRow struct {
+		proto, state, local, peer string
+		proc                      string
+		pid                       int
 	}
-	rows := []NCConn{}
+	rows := []ssRow{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 6 {
@@ -451,19 +447,64 @@ func ncConns(listens []NCListen) []NCConn {
 		if proto != "tcp" && proto != "udp" {
 			continue
 		}
-		state := f[1]
-		_, lport := ncSplitAddr(f[4])
-		rhost, rport := ncSplitAddr(f[5])
-		// 监听项（0.0.0.0:* / *:*）不是连接，单独由 listens 统计；udp 没有对端的一律跳过
-		if lport == 0 || rport == 0 || ncIsWildcard(rhost) || state == "LISTEN" {
+		r := ssRow{proto: proto, state: f[1], local: f[4], peer: f[5]}
+		if m := ncProcRe.FindStringSubmatch(line); len(m) > 1 {
+			r.proc = m[1]
+			if len(m) > 2 {
+				r.pid, _ = strconv.Atoi(m[2])
+			}
+		}
+		rows = append(rows, r)
+	}
+
+	// 监听项：tcp 的 LISTEN、udp 没连对端的 UNCONN（对端是通配地址）。
+	isListen := func(r ssRow) bool {
+		if r.state != "LISTEN" && r.state != "UNCONN" {
+			return false
+		}
+		ph, _ := ncSplitAddr(r.peer)
+		return ncIsWildcard(ph)
+	}
+
+	reachByPort := map[int]string{}
+	procByPort := map[int]string{}
+	for _, r := range rows {
+		if !isListen(r) {
 			continue
 		}
-		proc := ""
-		pid := 0
-		if m := ncProcRe.FindStringSubmatch(line); len(m) > 2 {
-			proc = m[1]
-			pid, _ = strconv.Atoi(m[2])
+		host, port := ncSplitAddr(r.local)
+		if port == 0 {
+			continue
 		}
+		reach := "lan"
+		if ncIsWildcard(host) {
+			reach = "public"
+		} else if strings.HasPrefix(host, "127.") || host == "::1" {
+			reach = "local"
+		}
+		l := NCListen{Proto: r.proto, Addr: r.local, Port: port, Process: r.proc, Reach: reach}
+		listens = append(listens, l)
+		old, ok := reachByPort[l.Port]
+		if !ok || (old == "lan" && l.Reach == "public") || (old == "local" && l.Reach != "local") {
+			reachByPort[l.Port] = l.Reach
+		}
+		if l.Process != "" {
+			procByPort[l.Port] = l.Process
+		}
+	}
+
+	for _, r := range rows {
+		if isListen(r) {
+			continue
+		}
+		_, lport := ncSplitAddr(r.local)
+		rhost, rport := ncSplitAddr(r.peer)
+		// 监听项已经单独归到 listens；udp 没有对端的一律跳过
+		if lport == 0 || rport == 0 || ncIsWildcard(rhost) {
+			continue
+		}
+		proc := r.proc
+		pid := r.pid
 		if proc == "" {
 			proc = procByPort[lport]
 		}
@@ -478,8 +519,8 @@ func ncConns(listens []NCListen) []NCConn {
 			dir = "IN"
 		}
 		c := NCConn{
-			Proto: proto, State: state, Direction: dir,
-			Local: f[4], Remote: f[5], RemoteIP: rhost,
+			Proto: r.proto, State: r.state, Direction: dir,
+			Local: r.local, Remote: r.peer, RemoteIP: rhost,
 			Port: rport, LPort: lport, Process: proc, PID: pid,
 			Kind: ncKind(lport, proc), PCount: 1,
 		}
@@ -495,9 +536,15 @@ func ncConns(listens []NCListen) []NCConn {
 		default:
 			c.Country = "公网"
 		}
-		rows = append(rows, c)
+		conns = append(conns, c)
 	}
-	return rows
+	return listens, conns
+}
+
+// ncConnList 只要连接列表（流量采样按进程汇总用）
+func ncConnList() []NCConn {
+	_, conns := ncCapture()
+	return conns
 }
 
 /* ---------------- 汇总 ---------------- */
@@ -1121,8 +1168,7 @@ func ncBuild() *NCReport {
 	ncMu.Lock()
 	ncLoadSec()
 	ncMu.Unlock()
-	listens := ncListens()
-	conns := ncConns(listens)
+	listens, conns := ncCapture()
 	r := ncAggregate(conns, listens, pubIPCached())
 	// 标记今日首见 + 可疑
 	ncMu.Lock()
@@ -1147,18 +1193,42 @@ func ncBuild() *NCReport {
 	return r
 }
 
+// ncFlight 合并并发的重建：页面轮询与后台采样常在同一瞬间撞上来，
+// 不合并就会同时跑两遍 ss 采集。
+var ncFlight struct {
+	mu sync.Mutex
+	ch chan struct{}
+}
+
 func ncReport() *NCReport {
-	ncMu.Lock()
-	c, at := ncCache, ncCacheAt
-	ncMu.Unlock()
-	if c != nil && time.Since(at) < 2*time.Second {
-		return c
+	for {
+		ncMu.Lock()
+		c, at := ncCache, ncCacheAt
+		ncMu.Unlock()
+		if c != nil && time.Since(at) < 2*time.Second {
+			return c
+		}
+		ncFlight.mu.Lock()
+		if ch := ncFlight.ch; ch != nil {
+			ncFlight.mu.Unlock()
+			<-ch
+			continue
+		}
+		ch := make(chan struct{})
+		ncFlight.ch = ch
+		ncFlight.mu.Unlock()
+
+		r := ncBuild()
+		ncMu.Lock()
+		ncCache, ncCacheAt = r, time.Now()
+		ncMu.Unlock()
+
+		ncFlight.mu.Lock()
+		ncFlight.ch = nil
+		ncFlight.mu.Unlock()
+		close(ch)
+		return r
 	}
-	r := ncBuild()
-	ncMu.Lock()
-	ncCache, ncCacheAt = r, time.Now()
-	ncMu.Unlock()
-	return r
 }
 
 /* ---------------- HTTP ---------------- */
@@ -1266,32 +1336,43 @@ func startNetSampler() {
 /* ---------------- 本机出口归属地 ---------------- */
 
 var (
-	rlbMu  sync.Mutex
-	rlbVal *NCGeo
-	rlbAt  time.Time
+	rlbMu   sync.Mutex
+	rlbVal  *NCGeo
+	rlbAt   time.Time
+	rlbBusy bool
 )
 
 // remoteLocalBase 拿本机出口的省市，给页面右上角「中国·广东·广州市」用。
 // 只查一次，缓存一小时；查不到就返回 nil，页面不显示这一段。
 func remoteLocalBase() *NCGeo {
 	rlbMu.Lock()
-	if rlbVal != nil && time.Since(rlbAt) < time.Hour {
-		v := *rlbVal
+	// 失败也按一小时缓存（rlbAt 照样更新）：之前只缓存成功的结果，
+	// 出口查不到时每次重建都要同步重查两遍（各 5 秒超时），网络页直接卡死在「正在采集」。
+	if !rlbAt.IsZero() && time.Since(rlbAt) < time.Hour {
+		v := rlbVal
 		rlbMu.Unlock()
-		return &v
+		if v == nil {
+			return nil
+		}
+		c := *v
+		return &c
 	}
+	if !rlbBusy {
+		rlbBusy = true
+		go func() {
+			geo := ncQueryLocalBase()
+			rlbMu.Lock()
+			rlbVal, rlbAt, rlbBusy = geo, time.Now(), false
+			rlbMu.Unlock()
+		}()
+	}
+	v := rlbVal
 	rlbMu.Unlock()
-
-	geo := ncQueryLocalBase()
-
-	rlbMu.Lock()
-	rlbVal, rlbAt = geo, time.Now()
-	rlbMu.Unlock()
-	if geo == nil {
+	if v == nil {
 		return nil
 	}
-	v := *geo
-	return &v
+	c := *v
+	return &c
 }
 
 func ncQueryLocalBase() *NCGeo {

@@ -112,13 +112,13 @@ PAGES.hardware = async (view) => {
   });
 };
 
-async function hwLoad() {
+async function hwLoad(fresh) {
   const hw = hwState();
   hw.loading = true;
   const btn = document.getElementById('hwRefresh');
   if (btn) { btn.disabled = true; btn.textContent = '刷新中…'; }
   try {
-    hw.data = await api('/api/hardware');
+    hw.data = await api('/api/hardware' + (fresh ? '?fresh=1' : ''));
     hw.err = '';
     try { hw.live = await api('/api/hardware/live'); } catch (e) { /* 老接口缺失也继续 */ }
     hw.trend.points = [];
@@ -980,7 +980,7 @@ document.addEventListener('click', async (e) => {
   const hw = hwState();
 
   if (act === 'hw-tab') { await hwSwitchTab(el.dataset.tab); return; }
-  if (act === 'hw-refresh') { await hwLoad(); if (hw.tab === 'power') await hwLoadPower(); toast('已刷新'); return; }
+  if (act === 'hw-refresh') { await hwLoad(true); if (hw.tab === 'power') await hwLoadPower(); toast('已刷新'); return; }
   if (act === 'hw-range') { await hwLoadTrend(el.dataset.range); return; }
 
   if (act === 'hw-pw-range') {

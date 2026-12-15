@@ -280,6 +280,15 @@ var (
 	cacheVal = map[string]any{}
 )
 
+// cacheReset 切数据源时清空：这些是目标机上的事实（可升级包数、容器特权、
+// 计划任务摘要…），不能把上一台的结果按新连接继续用。
+func cacheReset() {
+	cacheMu.Lock()
+	cacheVal = map[string]any{}
+	cacheAt = time.Time{}
+	cacheMu.Unlock()
+}
+
 func cached(key string, ttl time.Duration, fn func() any) any {
 	cacheMu.Lock()
 	if time.Since(cacheAt) < ttl {
@@ -363,13 +372,31 @@ func portRisk(p Port) string {
 // ---------------- 问题清单 ----------------
 
 func buildSecIssues() []SecIssue {
+	// 这一屏的七项采集彼此独立、各自要跑命令或读文件：串起来是七次往返，
+	// 并发取最慢的那项决定耗时（以前远端模式要 500ms 以上）
+	var (
+		wg    sync.WaitGroup
+		ssh   SSHInfo
+		fw    FirewallState
+		ports []Port
+		rules []string
+		nfsEx []string
+		priv  []string
+		fails int
+	)
+	wg.Add(7)
+	go func() { defer wg.Done(); ssh = sshConfig() }()
+	go func() { defer wg.Done(); fw = firewallState() }()
+	go func() { defer wg.Done(); ports = exposedPorts() }()
+	go func() { defer wg.Done(); rules = nopasswdRules() }()
+	go func() { defer wg.Done(); nfsEx = nfsWildcardExports() }()
+	go func() { defer wg.Done(); priv = privilegedContainers() }()
+	go func() { defer wg.Done(); fails = failedLogins24h() }()
+	wg.Wait()
 	var list []SecIssue
-	ssh := sshConfig()
-	fw := firewallState()
-	ports := exposedPorts()
 
 	// 账号与权限
-	if rules := nopasswdRules(); len(rules) > 0 {
+	if len(rules) > 0 {
 		lv := "warn"
 		for _, r := range rules {
 			if strings.Contains(r, "ALL=(ALL") && strings.Contains(r, "NOPASSWD: ALL") {
@@ -430,7 +457,7 @@ func buildSecIssues() []SecIssue {
 		})
 	}
 	// 共享
-	if ex := nfsWildcardExports(); len(ex) > 0 {
+	if ex := nfsEx; len(ex) > 0 {
 		list = append(list, SecIssue{
 			ID: "nfs-wildcard", Level: "warn", Group: "共享权限", Door: "lock",
 			Title: "NFS 导出了通配符可写（*）",
@@ -452,7 +479,7 @@ func buildSecIssues() []SecIssue {
 			Page: "security", Auto: true,
 		})
 	}
-	for _, c := range privilegedContainers() {
+	for _, c := range priv {
 		list = append(list, SecIssue{
 			ID: "priv-" + c, Level: "warn", Group: "容器安全", Door: "lock",
 			Title: "容器 " + c + " 是特权模式",
@@ -465,7 +492,7 @@ func buildSecIssues() []SecIssue {
 			Page: "docker",
 		})
 	}
-	if n := failedLogins24h(); n > 20 {
+	if n := fails; n > 20 {
 		list = append(list, SecIssue{
 			ID: "bruteforce", Level: "warn", Group: "账号安全", Door: "trace",
 			Title: "近 24 小时有 " + strconv.Itoa(n) + " 次登录失败",

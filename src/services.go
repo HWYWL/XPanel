@@ -254,10 +254,23 @@ func svcAppOf(args, comm string) (kind, app string) {
 /* ---------------- 进程列表 ---------------- */
 
 func svcProcs() ([]SvcProc, int, float64, float64, int) {
-	rows := topProcs(0)
-	ports, pubPorts := svcPortsByPID()
-	mem := readMemInfo()
-	up := svcUptime()
+	// 四块互不依赖：进程快照（远端一条 awk + ps，这里最贵）、监听端口、内存、开机时长
+	// 同时取，后三块原本是串在快照后面的几次往返，现在全被最慢的那步盖住。
+	var (
+		wg    sync.WaitGroup
+		rows  []ProcRow
+		ports map[int][]int
+		pub   map[int][]int
+		mem   MemInfo
+		up    float64
+	)
+	wg.Add(4)
+	go func() { defer wg.Done(); rows = topProcs(0) }()
+	go func() { defer wg.Done(); ports, pub = svcPortsByPID() }()
+	go func() { defer wg.Done(); mem = readMemInfo() }()
+	go func() { defer wg.Done(); up = svcUptime() }()
+	wg.Wait()
+	pubPorts := pub
 	out := make([]SvcProc, 0, len(rows))
 	attn := 0
 	for _, p := range rows {
@@ -349,18 +362,42 @@ func svcAutoListBuild() []SvcAuto {
 	// OpenWrt 用 procd、macOS 用 launchd：没有 systemctl 就别去问它，
 	// 否则这两个系统上「开机自启」永远是空列表
 	if hostPlatGet().Init != "systemd" {
-		out := svcAutoPlat()
-		out = append(out, svcDockerAuto()...)
-		return out
+		// procd / launchd 的自启清单与 docker 容器的重启策略互不依赖，并发取
+		var (
+			wg  sync.WaitGroup
+			out []SvcAuto
+			dk  []SvcAuto
+		)
+		wg.Add(2)
+		go func() { defer wg.Done(); out = svcAutoPlat() }()
+		go func() { defer wg.Done(); dk = svcDockerAuto() }()
+		wg.Wait()
+		return append(out, dk...)
 	}
+	// systemd：服务状态、开机自启清单、docker 容器三条 systemctl / docker 命令互不依赖，
+	// 一次并发跑完，不再排队等 3 个往返
+	var (
+		wg    sync.WaitGroup
+		units []Unit
+		out0  string
+		err   error
+		dk    []SvcAuto
+	)
+	wg.Add(3)
+	go func() { defer wg.Done(); units = systemdUnits() }()
+	go func() {
+		defer wg.Done()
+		out0, err = runCmd("systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager")
+	}()
+	go func() { defer wg.Done(); dk = svcDockerAuto() }()
+	wg.Wait()
 	descs := map[string]string{}
 	active := map[string]string{}
-	for _, u := range systemdUnits() {
+	for _, u := range units {
 		descs[u.Name] = u.Desc
 		active[u.Name] = u.Active
 	}
 	out := []SvcAuto{}
-	out0, err := runCmd("systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager")
 	if err == nil {
 		for _, line := range strings.Split(out0, "\n") {
 			f := strings.Fields(line)
@@ -388,9 +425,7 @@ func svcAutoListBuild() []SvcAuto {
 			out = append(out, it)
 		}
 	}
-	for _, c := range svcDockerAuto() {
-		out = append(out, c)
-	}
+	out = append(out, dk...)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Enabled != out[j].Enabled {
 			return out[i].Enabled

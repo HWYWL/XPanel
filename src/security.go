@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type SSHInfo struct {
@@ -209,9 +210,28 @@ type SecPort struct {
 }
 
 func apiSecurity(w http.ResponseWriter, r *http.Request) {
-	ssh := sshConfig()
-	fw := firewallState()
-	ports := listeningPorts()
+	// 这一屏七项采集互不依赖（SSH 配置、防火墙、监听端口、账号、可升级包数、
+	// 僵尸进程、fail2ban），远端模式下串起来就是七次往返，并发取最慢那项决定耗时
+	var (
+		wg       sync.WaitGroup
+		ssh      SSHInfo
+		fw       FirewallState
+		ports    []Port
+		accts    []Account
+		upd      int
+		zombies  int
+		fail2ban bool
+		host     string
+	)
+	wg.Add(7)
+	go func() { defer wg.Done(); ssh = sshConfig() }()
+	go func() { defer wg.Done(); fw = firewallState() }()
+	go func() { defer wg.Done(); ports = listeningPorts() }()
+	go func() { defer wg.Done(); accts = accounts() }()
+	go func() { defer wg.Done(); upd = upgradableCount() }()
+	go func() { defer wg.Done(); zombies = zombieCount() }()
+	go func() { defer wg.Done(); fail2ban = hasCmd("fail2ban-client"); host = hostname() }()
+	wg.Wait()
 	sec := make([]SecPort, 0, len(ports))
 	for _, p := range ports {
 		expose := "仅本机"
@@ -235,12 +255,12 @@ func apiSecurity(w http.ResponseWriter, r *http.Request) {
 		"ssh":       ssh,
 		"firewall":  fw,
 		"ports":     sec,
-		"accounts":  accounts(),
-		"updates":   upgradableCount(),
-		"zombies":   zombieCount(),
-		"fail2ban":  hasCmd("fail2ban-client"),
+		"accounts":  accts,
+		"updates":   upd,
+		"zombies":   zombies,
+		"fail2ban":  fail2ban,
 		"audit":     auditSummary(ssh, fw, sec),
-		"hostname":  hostname(),
+		"hostname":  host,
 		"public_ip": pubIPCached(),
 	})
 }

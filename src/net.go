@@ -39,20 +39,18 @@ var (
 	rateOut   = map[string][2]float64{}
 )
 
+// 网卡清单（名字 / MAC / 状态 / 速率档位 / 地址）很少变，远端模式下每次读都要
+// 一次 readdir + 一次批量 cat（首页重建、网络页各来一遍就是几百毫秒），缓存 15 秒；
+// 字节计数与实时速率仍然每次现读，不跟着缓存。
+var (
+	ifaceMetaMu  sync.Mutex
+	ifaceMetaGen int64
+	ifaceMetaAt  time.Time
+	ifaceMetaVal []Iface
+)
+
 func interfaces() []Iface {
-	entries, _ := hostReadDir("/sys/class/net")
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	// 每块网卡要读 address / operstate / speed 三个文件：远端逐个读是 3×网卡数跳，
-	// 一台带无线和几个 eth 的 OpenWrt 就是三十多跳，一次 cat 全拿回来
-	pf := make([]string, 0, len(names)*3)
-	for _, name := range names {
-		base := "/sys/class/net/" + name
-		pf = append(pf, base+"/address", base+"/operstate", base+"/speed")
-	}
-	hostPrefetch(pf...)
+	meta := ifaceMetaGet()
 	counters := readNetCounters()
 
 	rateMu.Lock()
@@ -84,6 +82,54 @@ func interfaces() []Iface {
 		rates[k] = v
 	}
 	rateMu.Unlock()
+
+	out := make([]Iface, 0, len(meta))
+	for _, m := range meta {
+		ifi := m
+		if c, okp := counters[ifi.Name]; okp {
+			ifi.RxBytes = c.rx
+			ifi.TxBytes = c.tx
+		}
+		if r, okp := rates[ifi.Name]; okp {
+			ifi.RxRate = round2(r[0])
+			ifi.TxRate = round2(r[1])
+		}
+		out = append(out, ifi)
+	}
+	return out
+}
+
+func ifaceMetaGet() []Iface {
+	gen := srcGen()
+	ifaceMetaMu.Lock()
+	if ifaceMetaVal != nil && ifaceMetaGen == gen && time.Since(ifaceMetaAt) < 15*time.Second {
+		v := ifaceMetaVal
+		ifaceMetaMu.Unlock()
+		return v
+	}
+	ifaceMetaMu.Unlock()
+
+	v := ifaceMetaRead()
+	ifaceMetaMu.Lock()
+	ifaceMetaVal, ifaceMetaGen, ifaceMetaAt = v, gen, time.Now()
+	ifaceMetaMu.Unlock()
+	return v
+}
+
+func ifaceMetaRead() []Iface {
+	entries, _ := hostReadDir("/sys/class/net")
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	// 每块网卡要读 address / operstate / speed 三个文件：远端逐个读是 3×网卡数跳，
+	// 一台带无线和几个 eth 的 OpenWrt 就是三十多跳，一次 cat 全拿回来
+	pf := make([]string, 0, len(names)*3)
+	for _, name := range names {
+		base := "/sys/class/net/" + name
+		pf = append(pf, base+"/address", base+"/operstate", base+"/speed")
+	}
+	hostPrefetch(pf...)
 
 	var out []Iface
 	for _, name := range names {
@@ -124,14 +170,6 @@ func interfaces() []Iface {
 				}
 			}
 		}
-		if c, okp := counters[name]; okp {
-			ifi.RxBytes = c.rx
-			ifi.TxBytes = c.tx
-		}
-		if r, okp := rates[name]; okp {
-			ifi.RxRate = round2(r[0])
-			ifi.TxRate = round2(r[1])
-		}
 		out = append(out, ifi)
 	}
 	return out
@@ -164,7 +202,17 @@ type Port struct {
 	PID     string `json:"pid"`
 }
 
-func listeningPorts() []Port {
+// 端口与连接列表在短时间窗口内多处复用（首页、网络页、安全页、体检各自都要问一次），
+// 以前每处都单跑一次 ss；3 秒内共用一份，切数据源时在 resetSamplesForSource 里清掉。
+var (
+	portsTTL = &ttlSlice[Port]{ttl: 3 * time.Second, fn: listeningPortsRaw}
+	connsTTL = &ttlSlice[Conn]{ttl: 3 * time.Second, fn: establishedConnsRaw}
+)
+
+func listeningPorts() []Port   { return portsTTL.get() }
+func establishedConns() []Conn { return connsTTL.get() }
+
+func listeningPortsRaw() []Port {
 	s, err := ssRun("-lntupH")
 	if err != nil || s == "" {
 		s, err = ssRun("-lntuH") // 没有 -p 权限时退一步，至少把端口列出来
@@ -225,7 +273,7 @@ type Conn struct {
 	Proc   string `json:"proc"`
 }
 
-func establishedConns() []Conn {
+func establishedConnsRaw() []Conn {
 	s, err := ssRun("-tnpH", "state", "established")
 	if err != nil {
 		return nil
@@ -371,11 +419,21 @@ var fastResolver = &net.Resolver{
 }
 
 func apiNetwork(w http.ResponseWriter, r *http.Request) {
+	// 这一屏要读的固定文件先合成一跳：远端模式下少 3 次往返
+	hostPrefetch("/proc/net/dev", "/proc/net/route", "/etc/resolv.conf")
 	ifs := interfaces()
 	dns := dnsServers()
 	gw := defaultGateway()
-	ports := listeningPorts()
-	conns := establishedConns()
+	// 监听端口与连接互不依赖，各跑一次 ss，并发取
+	var (
+		wg    sync.WaitGroup
+		ports []Port
+		conns []Conn
+	)
+	wg.Add(2)
+	go func() { defer wg.Done(); ports = listeningPorts() }()
+	go func() { defer wg.Done(); conns = establishedConns() }()
+	wg.Wait()
 	var rx, tx float64
 	var trx, ttx uint64
 	for _, i := range ifs {

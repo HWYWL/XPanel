@@ -1122,7 +1122,7 @@ func tfSample() {
 	}
 	ncFlowMu.Unlock()
 	procs := map[string][2]uint64{}
-	for _, c := range ncConns(nil) {
+	for _, c := range ncConnList() {
 		v, ok := rates[c.Local+"|"+c.Remote]
 		if !ok || v[0]+v[1] <= 0 {
 			continue

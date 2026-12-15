@@ -580,10 +580,31 @@ func hwPrefetchStatic() {
 	hostPrefetch(paths...)
 }
 
+// 硬件清单（型号、内存条、板卡、GPU、网卡）不会每几秒就变：整页结果缓存 30 秒，
+// 与实时读数（/api/hardware/live 的利用率、温度、频率）分开。以前每次打开硬件页
+// 都要在远端重新读一遍 DMI、hwmon、网卡 sysfs（约 1 秒）。
+var (
+	hwCacheMu  sync.Mutex
+	hwCacheGen int64
+	hwCacheAt  time.Time
+	hwCacheVal map[string]any
+)
+
 func apiHardware(w http.ResponseWriter, r *http.Request) {
+	fresh := r.URL.Query().Get("fresh") == "1"
+	if !fresh {
+		hwCacheMu.Lock()
+		if hwCacheVal != nil && hwCacheGen == srcGen() && time.Since(hwCacheAt) < 30*time.Second {
+			v := hwCacheVal
+			hwCacheMu.Unlock()
+			ok(w, v)
+			return
+		}
+		hwCacheMu.Unlock()
+	}
 	hwPrefetchStatic()
 	sensors := hwSensorSet()
-	ok(w, map[string]any{
+	v := map[string]any{
 		"cpu":           hwCPU(),
 		"memory":        hwMemory(),
 		"memory_detail": hwMemModules(),
@@ -596,7 +617,11 @@ func apiHardware(w http.ResponseWriter, r *http.Request) {
 		"temps":         hwTempNamedOf(sensors),
 		"power":         powerDetail(),
 		"at":            time.Now().Format("15:04:05"),
-	})
+	}
+	hwCacheMu.Lock()
+	hwCacheVal, hwCacheGen, hwCacheAt = v, srcGen(), time.Now()
+	hwCacheMu.Unlock()
+	ok(w, v)
 }
 
 func apiHwLive(w http.ResponseWriter, r *http.Request) {
