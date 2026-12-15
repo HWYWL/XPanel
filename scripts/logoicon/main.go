@@ -84,6 +84,9 @@ var (
 	// 见 -ohos。-zoom 只影响采样坐标，几何常量本身不动。
 	zoom = 1.0
 
+	// square 为真时跳过圆角裁剪，整幅铺满（商店上传的直角图标，见 -square）。
+	square bool
+
 	bars = []struct {
 		x, w, a float64
 	}{
@@ -127,7 +130,10 @@ func sample(x, y float64) rgba {
 		y = canvas/2 + (y-canvas/2)/zoom
 	}
 	var c rgba
-	if inRound(x, y, tileX, tileY, tileW, tileH, tileR) {
+	if square {
+		// 直角落版：圆角以外也铺满底色，四角不透明，给平台自己加 Mask 圆角
+		c = mix(colTileTop, colTileBot, (y-tileY)/tileH)
+	} else if inRound(x, y, tileX, tileY, tileW, tileH, tileR) {
 		c = mix(colTileTop, colTileBot, (y-tileY)/tileH)
 	}
 	if c.a == 0 {
@@ -259,10 +265,11 @@ func main() {
 	out := flag.String("out", "", "PNG 输出目录（写 logo.png 与 logo-<n>.png）")
 	ico := flag.String("ico", "", "生成的 .ico 路径")
 	ohos := flag.String("ohos", "", "鸿蒙图标目录（写 app_icon.png 与 startIcon.png，1024×1024）")
+	sq := flag.String("square", "", "商店上传用直角图标 1024×1024（四角铺满、不透明，平台再蒙圆角）")
 	prev := flag.String("preview", "", "尺寸对照预览图路径")
 	flag.Parse()
-	if *out == "" && *ico == "" && *ohos == "" && *prev == "" {
-		fmt.Fprintln(os.Stderr, "用法: go run . -out <dir> -ico <file.ico> -ohos <dir> -preview <file.png>")
+	if *out == "" && *ico == "" && *ohos == "" && *prev == "" && *sq == "" {
+		fmt.Fprintln(os.Stderr, "用法: go run . -out <dir> -ico <file.ico> -ohos <dir> -square <file.png> -preview <file.png>")
 		os.Exit(2)
 	}
 	cache := map[int][]byte{}
@@ -319,6 +326,20 @@ func main() {
 			if err := os.WriteFile(filepath.Join(*ohos, name), b, 0o644); err != nil {
 				log.Fatal(err)
 			}
+		}
+	}
+	if *sq != "" {
+		if err := os.MkdirAll(filepath.Dir(*sq), 0o755); err != nil {
+			log.Fatal(err)
+		}
+		// 与 -ohos 的桌面图标同比例（824 方块放大到 1024），只是不裁圆角
+		zoom = canvas / tileW
+		square = true
+		b := encode(render(int(canvas)))
+		square = false
+		zoom = 1
+		if err := os.WriteFile(*sq, b, 0o644); err != nil {
+			log.Fatal(err)
 		}
 	}
 	if *prev != "" {
