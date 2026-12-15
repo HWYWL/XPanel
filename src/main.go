@@ -17,7 +17,7 @@ import (
 var webFS embed.FS
 
 var (
-	version  = "1.2.3"
+	version  = "1.2.4"
 	buildNum = "dev"
 	dataDir  string
 )
