@@ -263,7 +263,7 @@ func loadAvg1() float64 {
 
 func maxTemp() float64 {
 	var max float64
-	zones, _ := hostGlob("/sys/class/thermal/thermal_zone*/temp")
+	zones := hostPrefetchGlob("/sys/class/thermal/thermal_zone*/temp")
 	for _, z := range zones {
 		b, err := hostReadFile(z)
 		if err != nil {
@@ -808,8 +808,8 @@ func loadAvgSlice() []float64 {
 }
 
 func cpuFreq() float64 {
-	paths, _ := hostGlob("/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq")
-	hostPrefetch(paths...) // 8 核就是 8 跳，合成一条
+	// 远端一条命令展开 glob 并读回，8 核也只付一跳
+	paths := hostPrefetchGlob("/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq")
 	var max float64
 	for _, p := range paths {
 		b, err := hostReadFile(p)

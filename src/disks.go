@@ -162,9 +162,13 @@ func mountKind(mount string) string {
 }
 
 func diskDevices() []DiskDev {
+	return diskDevicesWith(diskUsages())
+}
+
+// diskDevicesWith 用已经取好的挂载容量拼物理盘列表，避免 apiDisk 里重复统计 df。
+func diskDevicesWith(mounts []DiskUsage) []DiskDev {
 	entries, _ := hostReadDir("/sys/block")
-	mounts := diskUsages()
-	var out []DiskDev
+	var names []string
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasPrefix(name, "loop") || strings.HasPrefix(name, "zram") ||
@@ -174,10 +178,45 @@ func diskDevices() []DiskDev {
 			strings.HasSuffix(name, "rpmb") {
 			continue
 		}
-		base := filepath.Join("/sys/block", name)
-		if _, err := hostStat(filepath.Join(base, "device")); err != nil {
-			continue
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		// 容器/虚拟化环境兜底
+		var out []DiskDev
+		for _, m := range mounts {
+			out = append(out, DiskDev{Name: m.Device, Kind: "disk", Mounts: m.Mount, FSType: m.FSType, Health: "ok"})
 		}
+		return out
+	}
+	// 一次问完哪些带 device 目录，再把每块盘要读的 sysfs 小文件合成一条 cat
+	probe := make([]string, 0, len(names))
+	for _, name := range names {
+		probe = append(probe, filepath.Join("/sys/block", name, "device"))
+	}
+	has := hostExistsMany(probe)
+	var real []string
+	for _, name := range names {
+		if has[filepath.Join("/sys/block", name, "device")] {
+			real = append(real, name)
+		}
+	}
+	var pf []string
+	for _, name := range real {
+		base := filepath.Join("/sys/block", name)
+		for _, f := range []string{
+			"size", "queue/rotational",
+			"device/model", "device/name", "device/serial",
+			"device/life_time", "device/health", "device/pre_eol_info",
+		} {
+			pf = append(pf, base+"/"+f)
+		}
+	}
+	hostPrefetch(pf...)
+	temps := stBlockTemps(real)
+
+	var out []DiskDev
+	for _, name := range real {
+		base := filepath.Join("/sys/block", name)
 		d := DiskDev{Name: name, Kind: "disk"}
 		if b, err := hostReadFile(filepath.Join(base, "size")); err == nil {
 			if v, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64); err == nil {
@@ -260,9 +299,7 @@ func diskDevices() []DiskDev {
 		if len(fsSet) > 0 {
 			d.FSType = strings.Join(fsSet, " · ")
 		}
-		if d.Temp == 0 {
-			d.Temp = blockTemp(name)
-		}
+		d.Temp = temps[name]
 		if d.HealthNote != "" {
 			d.Health = "warn"
 		} else {
@@ -271,7 +308,6 @@ func diskDevices() []DiskDev {
 		out = append(out, d)
 	}
 	if len(out) == 0 {
-		// 容器/虚拟化环境兜底
 		for _, m := range mounts {
 			out = append(out, DiskDev{Name: m.Device, Kind: "disk", Mounts: m.Mount, FSType: m.FSType, Health: "ok"})
 		}
@@ -393,11 +429,12 @@ func diskIO() []DiskIO {
 
 func apiDisk(w http.ResponseWriter, r *http.Request) {
 	dev := strings.TrimPrefix(r.URL.Query().Get("smart"), "")
+	usages := diskUsages()
 	resp := map[string]any{
-		"usages":  diskUsages(),
-		"devices": diskDevices(),
+		"usages":  usages,
+		"devices": diskDevicesWith(usages),
 		"io":      diskIO(),
-		"fs":      fsOverview(),
+		"fs":      fsOverviewWith(usages),
 	}
 	if dev != "" {
 		resp["smart"] = readSmart(dev)
@@ -416,10 +453,23 @@ type FsRow struct {
 }
 
 func fsOverview() []FsRow {
+	return fsOverviewWith(diskUsages())
+}
+
+// fsOverviewWith 容量已经算过一次，这里只补 inode：所有挂载点合到一条远端命令里问。
+func fsOverviewWith(usages []DiskUsage) []FsRow {
+	if len(usages) == 0 {
+		return nil
+	}
+	mounts := make([]string, 0, len(usages))
+	for _, d := range usages {
+		mounts = append(mounts, d.Mount)
+	}
+	stats := hostFSStats(mounts)
 	var out []FsRow
-	for _, d := range diskUsages() {
+	for _, d := range usages {
 		row := FsRow{Mount: d.Mount, Device: d.Device, FSType: d.FSType, Total: d.Total, Used: d.Used, Percent: d.Percent}
-		if st, ok := hostStatfs(d.Mount); ok && st.Files > 0 {
+		if st, ok := stats[d.Mount]; ok && st.Files > 0 {
 			row.Inodes = strconv.FormatUint(st.Files-st.FilesFree, 10) + " / " + strconv.FormatUint(st.Files, 10)
 		}
 		out = append(out, row)

@@ -67,10 +67,14 @@ func hostPrefetch(paths ...string) {
 	if err != nil && len(out) == 0 {
 		return
 	}
-	now := time.Now()
+	pfStoreRaw(string(out), time.Now())
+}
+
+func pfStoreRaw(raw string, now time.Time) []string {
 	pfMu.Lock()
 	defer pfMu.Unlock()
-	for _, seg := range strings.Split(string(out), "@@F ") {
+	var keys []string
+	for _, seg := range strings.Split(raw, "@@F ") {
 		i := strings.IndexByte(seg, '\n')
 		if i <= 0 {
 			continue
@@ -80,7 +84,29 @@ func hostPrefetch(paths ...string) {
 			continue
 		}
 		pfCache[p] = pfEntry{b: []byte(seg[i+1:]), at: now, one: p == "/proc/stat"}
+		keys = append(keys, p)
 	}
+	return keys
+}
+
+// hostPrefetchGlob 用一条远端命令展开 glob 并读回全部匹配文件，返回匹配到的路径列表。
+// 本地直接 filepath.Glob。pattern 只应传代码里的常量路径，别拼用户输入。
+func hostPrefetchGlob(pattern string) []string {
+	if !srcIsRemote() {
+		m, _ := filepath.Glob(pattern)
+		sort.Strings(m)
+		return m
+	}
+	script := "for f in " + pattern + `; do [ -f "$f" ] || continue; printf '@@F %s\n' "$f"; cat "$f" 2>/dev/null; done`
+	ctx, cancel := contextWithTimeout(5 * time.Second)
+	defer cancel()
+	out, _, err := srcExec(ctx, script)
+	if err != nil && out == "" {
+		return nil
+	}
+	keys := pfStoreRaw(out, time.Now())
+	sort.Strings(keys)
+	return keys
 }
 
 func pfTake(p string) ([]byte, bool) {
@@ -545,16 +571,79 @@ func remoteErr(err error) error {
 	return err
 }
 
-// hostHasCmd 对应 util.go 里的 hasCmd：远端的「有没有这个命令」要在远端判断
+// hostExistsMany 批量判断远端路径是否存在：一次 shell 循环问完，
+// 比逐个 hostStat 少 N 跳。本机就是逐个 stat。
+func hostExistsMany(paths []string) map[string]bool {
+	out := make(map[string]bool, len(paths))
+	if len(paths) == 0 {
+		return out
+	}
+	if !srcIsRemote() {
+		for _, p := range paths {
+			if _, err := os.Stat(p); err == nil {
+				out[p] = true
+			}
+		}
+		return out
+	}
+	var sb strings.Builder
+	sb.WriteString("for p in")
+	for _, p := range paths {
+		sb.WriteString(" " + shq(p))
+	}
+	sb.WriteString(`; do [ -e "$p" ] && printf '%s\n' "$p"; done`)
+	ctx, cancel := contextWithTimeout(5 * time.Second)
+	defer cancel()
+	raw, _, err := srcExec(ctx, sb.String())
+	if err != nil && raw == "" {
+		return out
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		p := strings.TrimSpace(line)
+		if p != "" {
+			out[p] = true
+		}
+	}
+	return out
+}
+
+// hostHasCmd 对应 util.go 里的 hasCmd：远端的「有没有这个命令」要在远端判断。
+// 结果按「数据源代次 + 命令名」缓存 60 秒：磁盘页/硬件页一次请求要问四五个命令，
+// 不缓存的话每个都是一次 SSH 往返。
+var (
+	hostCmdMu    sync.Mutex
+	hostCmdCache = map[string]hostCmdEntry{}
+)
+
+type hostCmdEntry struct {
+	ok bool
+	at time.Time
+}
+
+const hostCmdTTL = 60 * time.Second
+
 func hostHasCmd(name string) bool {
 	if !srcIsRemote() {
 		_, err := exec.LookPath(name)
 		return err == nil
 	}
+	key := strconv.FormatInt(srcGen(), 10) + "|" + name
+	hostCmdMu.Lock()
+	if e, ok := hostCmdCache[key]; ok && time.Since(e.at) < hostCmdTTL {
+		hostCmdMu.Unlock()
+		return e.ok
+	}
+	hostCmdMu.Unlock()
+
 	ctx, cancel := contextWithTimeout(6 * time.Second)
 	defer cancel()
 	_, err := srcExecOut(ctx, "sh", "-c", "command -v "+shq(name))
-	return err == nil
+	good := err == nil
+
+	hostCmdMu.Lock()
+	hostCmdCache[key] = hostCmdEntry{ok: good, at: time.Now()}
+	hostCmdMu.Unlock()
+	return good
 }
 
 // hostKill 给进程发信号。远端模式必须走远端 kill —— 直接 syscall.Kill 会在

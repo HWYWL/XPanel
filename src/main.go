@@ -216,6 +216,7 @@ func registerAPI(mux *http.ServeMux) {
 	h("/api/hardware/journal", apiHwJournal)
 	h("/api/disk", apiDisk)
 	h("/api/st", apiStorage)
+	h("/api/st/live", apiStLive)
 	h("/api/st/smart", apiStorageSmart)
 	h("/api/st/scan", apiStScan)
 	h("/api/st/speed", apiStSpeed)

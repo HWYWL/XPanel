@@ -103,9 +103,6 @@ func interfaces() []Iface {
 				ifi.Speed = strconv.FormatInt(v, 10) + " Mb/s"
 			}
 		}
-		if b, err := hostReadFile(base + "/master"); err == nil || true {
-			_ = b
-		}
 		if link, err := os.Readlink(base + "/master"); err == nil {
 			ifi.Master = link[strings.LastIndex(link, "/")+1:]
 		}

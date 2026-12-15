@@ -94,7 +94,7 @@ func readTrim(path string) string {
 // cpuPhysCores 物理核心数：同核的兄弟线程共享 thread_siblings_list
 func cpuPhysCores(threads int) int {
 	set := map[string]bool{}
-	paths, _ := hostGlob("/sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list")
+	paths := hostPrefetchGlob("/sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list")
 	for _, p := range paths {
 		if s := readTrim(p); s != "" {
 			set[s] = true
@@ -366,7 +366,7 @@ func bootTimeText() string {
 }
 
 func hwGPUModel() string {
-	drivers, _ := hostGlob("/sys/class/drm/card[0-9]*/device/uevent")
+	drivers := hostPrefetchGlob("/sys/class/drm/card[0-9]*/device/uevent")
 	for _, p := range drivers {
 		for _, line := range strings.Split(readTrim(p), "\n") {
 			if strings.HasPrefix(line, "DRIVER=") {
@@ -389,7 +389,15 @@ func hwGPUModel() string {
 
 func hwNetworks() []HwNic {
 	var out []HwNic
-	for _, i := range interfaces() {
+	ifaces := interfaces()
+	// 每块网卡的 mtu/duplex/vendor/device 先合成一条 cat 取回来
+	var pf []string
+	for _, i := range ifaces {
+		base := "/sys/class/net/" + i.Name
+		pf = append(pf, base+"/mtu", base+"/duplex", base+"/device/vendor", base+"/device/device")
+	}
+	hostPrefetch(pf...)
+	for _, i := range ifaces {
 		n := HwNic{
 			Name: i.Name, IP: i.IP, IPv6: i.IP6, MAC: i.MAC,
 			RxBytes: i.RxBytes, TxBytes: i.TxBytes,
@@ -436,18 +444,46 @@ func hwNetworks() []HwNic {
 	return out
 }
 
-// hwSensorSet 读 /sys/class/hwmon：温度、风扇、电压
+// hwSensorSet 读 /sys/class/hwmon：温度、风扇、电压。
+// 远端模式下先把所有要读的小文件合并成一条 cat 再解析，避免几十次 SFTP 往返。
 func hwSensorSet() HwSensors {
 	s := HwSensors{Fans: []HwFan{}, Temps: []HwTemp{}, Voltages: []HwVolt{}}
 	dirs, _ := hostGlob("/sys/class/hwmon/hwmon*")
+	type hwDir struct {
+		dir   string
+		files []string
+	}
+	var list []hwDir
+	var pf []string
 	for _, d := range dirs {
-		chip := readTrim(d + "/name")
-		files, err := hostReadDir(d)
+		pf = append(pf, d+"/name")
+		ents, err := hostReadDir(d)
 		if err != nil {
 			continue
 		}
-		for _, f := range files {
+		hd := hwDir{dir: d}
+		for _, f := range ents {
 			name := f.Name()
+			hd.files = append(hd.files, name)
+			switch {
+			case strings.HasPrefix(name, "temp") && strings.HasSuffix(name, "_input"):
+				idx := strings.TrimSuffix(strings.TrimPrefix(name, "temp"), "_input")
+				pf = append(pf, d+"/"+name, d+"/temp"+idx+"_label", d+"/temp"+idx+"_max", d+"/temp"+idx+"_crit")
+			case strings.HasPrefix(name, "fan") && strings.HasSuffix(name, "_input"):
+				idx := strings.TrimSuffix(strings.TrimPrefix(name, "fan"), "_input")
+				pf = append(pf, d+"/"+name, d+"/fan"+idx+"_label")
+			case strings.HasPrefix(name, "in") && strings.HasSuffix(name, "_input"):
+				idx := strings.TrimSuffix(strings.TrimPrefix(name, "in"), "_input")
+				pf = append(pf, d+"/"+name, d+"/in"+idx+"_label")
+			}
+		}
+		list = append(list, hd)
+	}
+	hostPrefetch(pf...)
+	for _, hd := range list {
+		d := hd.dir
+		chip := readTrim(d + "/name")
+		for _, name := range hd.files {
 			switch {
 			case strings.HasPrefix(name, "temp") && strings.HasSuffix(name, "_input"):
 				idx := strings.TrimSuffix(strings.TrimPrefix(name, "temp"), "_input")
@@ -499,14 +535,14 @@ func hwSensorSet() HwSensors {
 	return s
 }
 
-// hwTempNamed 温度点列表，给实时读数用（名字 + 摄氏）
-func hwTempNamed() []map[string]any {
+// hwTempNamedOf 从已经读好的传感器集合里抽温度点，避免重复采集 hwmon。
+func hwTempNamedOf(s HwSensors) []map[string]any {
 	var out []map[string]any
-	for _, t := range hwSensorSet().Temps {
+	for _, t := range s.Temps {
 		out = append(out, map[string]any{"name": t.Name, "temp": t.Celsius})
 	}
 	if len(out) == 0 {
-		zones, _ := hostGlob("/sys/class/thermal/thermal_zone*/temp")
+		zones := hostPrefetchGlob("/sys/class/thermal/thermal_zone*/temp")
 		for _, z := range zones {
 			v, err := strconv.ParseFloat(readTrim(z), 64)
 			if err != nil || v <= 0 {
@@ -518,7 +554,35 @@ func hwTempNamed() []map[string]any {
 	return out
 }
 
+// hwTempNamed 温度点列表，给实时读数用（名字 + 摄氏）
+func hwTempNamed() []map[string]any {
+	return hwTempNamedOf(hwSensorSet())
+}
+
+// hwPrefetchStatic 把硬件页要读的一堆固定路径合并成一条远端命令：
+// /proc、DMI、CPU 缓存这些文件本身很小，慢的是逐个 SFTP 往返。
+func hwPrefetchStatic() {
+	if !srcIsRemote() {
+		return
+	}
+	paths := []string{
+		"/proc/cpuinfo", "/proc/meminfo", "/proc/loadavg", "/proc/uptime", "/proc/stat", "/proc/net/dev",
+		"/proc/sys/kernel/osrelease", "/etc/os-release", "/etc/machine-id",
+		"/sys/class/dmi/id/board_vendor", "/sys/class/dmi/id/board_name", "/sys/class/dmi/id/product_name",
+		"/sys/class/dmi/id/bios_vendor", "/sys/class/dmi/id/bios_version", "/sys/class/dmi/id/bios_date",
+		"/sys/firmware/devicetree/base/model", "/proc/device-tree/compatible",
+		"/sys/firmware/devicetree/base/gpu/compatible",
+		"/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq",
+	}
+	for i := 0; i < 5; i++ {
+		paths = append(paths, "/sys/devices/system/cpu/cpu0/cache/index"+strconv.Itoa(i)+"/size")
+	}
+	hostPrefetch(paths...)
+}
+
 func apiHardware(w http.ResponseWriter, r *http.Request) {
+	hwPrefetchStatic()
+	sensors := hwSensorSet()
 	ok(w, map[string]any{
 		"cpu":           hwCPU(),
 		"memory":        hwMemory(),
@@ -528,8 +592,8 @@ func apiHardware(w http.ResponseWriter, r *http.Request) {
 		"system":        hwSystem(),
 		"gpu":           map[string]any{"model": hwGPUModel()},
 		"network":       hwNetworks(),
-		"sensors":       hwSensorSet(),
-		"temps":         hwTempNamed(),
+		"sensors":       sensors,
+		"temps":         hwTempNamedOf(sensors),
 		"power":         powerDetail(),
 		"at":            time.Now().Format("15:04:05"),
 	})

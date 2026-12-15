@@ -86,10 +86,10 @@ PAGES.disk = async (view) => {
   });
 };
 
-async function stDiskLoad() {
+async function stDiskLoad(fresh) {
   const st = stState();
   try {
-    const d = await api('/api/st');
+    const d = await api('/api/st' + (fresh ? '?fresh=1' : ''));
     st.data = d;
     stRender();
   } catch (e) {
@@ -103,7 +103,8 @@ async function stTickRates() {
   if (st.busy) return;
   st.busy = true;
   try {
-    const d = await api('/api/st');
+    // 只拿实时的读写速率，别让 2 秒一次的轮询触发整页重采集（smartctl 很慢）
+    const d = await api('/api/st/live');
     st.data = d;
     const sub = document.getElementById('stSub');
     if (sub) sub.textContent = `${d.overview.vol_count} 个存储空间 · ${d.overview.disk_count} 块盘 · 读取于 ${d.at}`;
@@ -776,7 +777,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (act === 'st-refresh') {
-    await stDiskLoad();
+    await stDiskLoad(true);
     toast('已刷新');
     return;
   }
@@ -877,7 +878,7 @@ document.addEventListener('click', async (e) => {
     try {
       await api('/api/st/snap/delete', { method: 'POST', body: JSON.stringify({ mount: c.mount, path: c.path }) });
       toast('快照已删除');
-      await stDiskLoad();
+      await stDiskLoad(true);
     } catch (err) { toast(err.message); stRender(); }
     return;
   }

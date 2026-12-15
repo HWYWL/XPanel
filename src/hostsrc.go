@@ -263,6 +263,7 @@ func resetSamplesForSource() {
 	}
 	hostPlatReset() // 上一台是 OpenWrt、这一台是 macOS 的话，判定不能沿用
 	pfClear()       // 预取缓存是上一台机器的 /proc，绝不能留给下一台
+	stResetCaches() // SMART / 整页快照同理
 	sockProcReset() // inode → 进程 的扫描结果同理
 
 	procDumpCache.mu.Lock()
@@ -462,31 +463,62 @@ func apiHostReconnect(w http.ResponseWriter, r *http.Request) {
 	ok(w, srcStatus())
 }
 
-// 远端主机名 / 架构：sys.go 里 os.Hostname / runtime.GOARCH 在远端模式下要换成远端的值
+// 远端主机名 / 架构：sys.go 里 os.Hostname / runtime.GOARCH 在远端模式下要换成远端的值。
+// 这两项几乎不变，缓存 60 秒：硬件页/功耗页一次请求里会被问好几次，每次都开一个 SSH 会话太亏。
+var (
+	srcIdentMu    sync.Mutex
+	srcIdentCache = map[string]srcIdentEntry{}
+)
+
+type srcIdentEntry struct {
+	val string
+	at  time.Time
+}
+
+func srcIdentCached(kind string, run func() string) string {
+	key := strconv.FormatInt(srcGen(), 10) + "|" + kind
+	srcIdentMu.Lock()
+	if e, ok := srcIdentCache[key]; ok && time.Since(e.at) < 60*time.Second {
+		v := e.val
+		srcIdentMu.Unlock()
+		return v
+	}
+	srcIdentMu.Unlock()
+	v := run()
+	srcIdentMu.Lock()
+	srcIdentCache[key] = srcIdentEntry{val: v, at: time.Now()}
+	srcIdentMu.Unlock()
+	return v
+}
+
 func srcHostname() string {
 	if !srcIsRemote() {
 		h, _ := os.Hostname()
 		return h
 	}
-	ctx, cancel := contextWithTimeout(6 * time.Second)
-	defer cancel()
-	if o, err := srcExecOut(ctx, "sh", "-c", "uname -n"); err == nil && strings.TrimSpace(o) != "" {
-		return strings.TrimSpace(o)
-	}
-	return "—"
+	return srcIdentCached("hostname", func() string {
+		ctx, cancel := contextWithTimeout(6 * time.Second)
+		defer cancel()
+		if o, err := srcExecOut(ctx, "sh", "-c", "uname -n"); err == nil && strings.TrimSpace(o) != "" {
+			return strings.TrimSpace(o)
+		}
+		return "—"
+	})
 }
 
 func srcArch() string {
 	if !srcIsRemote() {
 		return runtime.GOARCH
 	}
-	ctx, cancel := contextWithTimeout(6 * time.Second)
-	defer cancel()
-	o, err := srcExecOut(ctx, "sh", "-c", "uname -m")
-	if err != nil {
-		return "—"
-	}
-	return strings.TrimSpace(o)
+	return srcIdentCached("arch", func() string {
+		ctx, cancel := contextWithTimeout(6 * time.Second)
+		defer cancel()
+		o, err := srcExecOut(ctx, "sh", "-c", "uname -m")
+		if err != nil {
+			return "—"
+		}
+		return strings.TrimSpace(o)
+	})
 }
 
 func srcNumCPU() int {

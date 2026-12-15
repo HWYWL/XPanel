@@ -256,26 +256,111 @@ func stDeviceList() []stDev {
 	if err != nil {
 		return nil
 	}
-	var out []stDev
+	var names []string
 	for _, e := range entries {
 		name := e.Name()
 		if stSkipDev(name) {
 			continue
 		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	// 一次问完哪些是真物理盘（带 device、不是分区）：远端逐个 stat 要 2×N 跳
+	probe := make([]string, 0, len(names)*2)
+	for _, name := range names {
 		base := filepath.Join("/sys/block", name)
-		// 只认真正带 device 的物理盘；虚拟设备（dm/md/loop/zram）不算
-		if _, err := hostStat(filepath.Join(base, "device")); err != nil {
+		probe = append(probe, base+"/device", base+"/partition")
+	}
+	has := hostExistsMany(probe)
+	var real []string
+	for _, name := range names {
+		base := filepath.Join("/sys/block", name)
+		if !has[base+"/device"] || has[base+"/partition"] {
 			continue
 		}
-		if _, err := hostStat(filepath.Join(base, "partition")); err == nil {
-			continue
+		real = append(real, name)
+	}
+	if len(real) == 0 {
+		return nil
+	}
+	// 每块盘要读七八个 sysfs 小文件，合成一条 cat 一起取回来再解析
+	var pf []string
+	for _, name := range real {
+		base := filepath.Join("/sys/block", name)
+		for _, f := range []string{
+			"size", "queue/rotational",
+			"device/model", "device/name", "device/type",
+			"device/serial", "device/firmware_rev", "device/life_time",
+		} {
+			pf = append(pf, base+"/"+f)
 		}
-		out = append(out, stDevRead(name))
+	}
+	hostPrefetch(pf...)
+	temps := stBlockTemps(real)
+
+	var out []stDev
+	for _, name := range real {
+		out = append(out, stDevRead(name, temps[name]))
 	}
 	sort.Slice(out, func(i, j int) bool { return stNaturalLess(out[i].Name, out[j].Name) })
 	for i := range out {
 		out[i].Idx = i + 1
 	}
+	return out
+}
+
+// stBlockTemps 一次取回所有磁盘的 sysfs 温度（hwmon 下 temp1_input 取最大）。
+// 远端模式合并成一条命令，避免每块盘各一次 glob + 读文件。
+func stBlockTemps(names []string) map[string]float64 {
+	out := make(map[string]float64, len(names))
+	if len(names) == 0 {
+		return out
+	}
+	if !srcIsRemote() {
+		for _, name := range names {
+			if t := blockTemp(name); t > 0 {
+				out[name] = t
+			}
+		}
+		return out
+	}
+	var sb strings.Builder
+	for _, name := range names {
+		sb.WriteString("printf '@@B %s\\n' " + shq(name) +
+			"; for f in /sys/block/" + shq(name) +
+			"/device/hwmon/hwmon*/temp1_input; do [ -f \"$f\" ] && cat \"$f\" 2>/dev/null && echo; done; ")
+	}
+	ctx, cancel := contextWithTimeout(6 * time.Second)
+	defer cancel()
+	raw, _, err := srcExec(ctx, sb.String())
+	if err != nil && raw == "" {
+		return out
+	}
+	cur := ""
+	var max float64
+	flush := func() {
+		if cur != "" && max > 0 {
+			out[cur] = round2(max)
+		}
+		cur, max = "", 0
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "@@B ") {
+			flush()
+			cur = strings.TrimPrefix(line, "@@B ")
+			continue
+		}
+		if v, err := strconv.ParseFloat(line, 64); err == nil && v/1000 > max {
+			max = v / 1000
+		}
+	}
+	flush()
 	return out
 }
 
@@ -299,7 +384,7 @@ func stReadStr(p string) string {
 	return strings.TrimSpace(string(b))
 }
 
-func stDevRead(name string) stDev {
+func stDevRead(name string, temp float64) stDev {
 	base := filepath.Join("/sys/block", name)
 	d := stDev{Name: name, Path: "/dev/" + name}
 	if b, err := hostReadFile(filepath.Join(base, "size")); err == nil {
@@ -335,7 +420,7 @@ func stDevRead(name string) stDev {
 	d.Serial = stReadStr(filepath.Join(base, "device/serial"))
 	d.Firmware = stReadStr(filepath.Join(base, "device/firmware_rev"))
 	d.Interface = stInterface(name)
-	d.Temp = blockTemp(name)
+	d.Temp = temp
 	return d
 }
 
@@ -490,6 +575,38 @@ func stSmartOf(dev string) stSmart {
 	if sm.Health == "FAILED" {
 		sm.Message = "SMART 自检结果为失败，这块盘可能随时掉线"
 	}
+	return sm
+}
+
+// stSmartCached 给 SMART 结果加一层短缓存：smartctl -a 对机械盘常常要唤醒盘片，
+// 一次几百毫秒到一两秒，而盘的健康/寿命/温度不会每两秒就变。
+var (
+	stSmartMu    sync.Mutex
+	stSmartCache = map[string]stSmartEntry{}
+)
+
+type stSmartEntry struct {
+	sm stSmart
+	at time.Time
+}
+
+const stSmartTTL = 30 * time.Second
+
+func stSmartCached(dev string, force bool) stSmart {
+	key := strconv.FormatInt(srcGen(), 10) + "|" + dev
+	if !force {
+		stSmartMu.Lock()
+		if e, ok := stSmartCache[key]; ok && time.Since(e.at) < stSmartTTL {
+			sm := e.sm
+			stSmartMu.Unlock()
+			return sm
+		}
+		stSmartMu.Unlock()
+	}
+	sm := stSmartOf(dev)
+	stSmartMu.Lock()
+	stSmartCache[key] = stSmartEntry{sm: sm, at: time.Now()}
+	stSmartMu.Unlock()
 	return sm
 }
 
@@ -715,11 +832,18 @@ func stArrays() ([]stArray, string) {
 /* ---------------- 存储卷 ---------------- */
 
 func stSpaces() []stSpace {
-	usages := diskUsages()
-	devs := stDeviceList()
+	return stSpacesWith(diskUsages(), stDeviceList())
+}
+
+// stSpacesWith 用已经取好的容量与物理盘列表拼存储空间，避免在 stBuild 里重复采集。
+func stSpacesWith(usages []DiskUsage, devs []stDev) []stSpace {
 	devMap := map[string]stDev{}
 	for _, d := range devs {
 		devMap[d.Name] = d
+	}
+	mdstat := ""
+	if b, err := hostReadFile("/proc/mdstat"); err == nil {
+		mdstat = string(b)
 	}
 	var out []stSpace
 	for _, u := range usages {
@@ -762,7 +886,7 @@ func stSpaces() []stSpace {
 			}
 			sp.Transport = devMap[sp.Disks[0].Name].Interface
 		}
-		sp.Mode, sp.ModeNote = stMode(mds, len(sp.Disks))
+		sp.Mode, sp.ModeNote = stModeWith(mds, len(sp.Disks), mdstat)
 		switch {
 		case u.Percent >= 95:
 			sp.Status, sp.StatusText = "danger", "空间告急"
@@ -847,19 +971,17 @@ func stParentDisk(name string) string {
 	return name
 }
 
-func stMode(mds []string, diskCount int) (string, string) {
+func stModeWith(mds []string, diskCount int, mdstat string) (string, string) {
 	if len(mds) > 0 {
 		level := "RAID"
-		if b, err := hostReadFile("/proc/mdstat"); err == nil {
-			for _, line := range strings.Split(string(b), "\n") {
-				if !strings.HasPrefix(line, mds[0]) || !strings.Contains(line, " : ") {
-					continue
-				}
-				// md0 : active raid1 sda1[0] → 取「 : 」后半段，第 2 个字段才是级别
-				rest := strings.Fields(strings.SplitN(line, " : ", 2)[1])
-				if len(rest) > 1 {
-					level = strings.ToUpper(rest[1])
-				}
+		for _, line := range strings.Split(mdstat, "\n") {
+			if !strings.HasPrefix(line, mds[0]) || !strings.Contains(line, " : ") {
+				continue
+			}
+			// md0 : active raid1 sda1[0] → 取「 : 」后半段，第 2 个字段才是级别
+			rest := strings.Fields(strings.SplitN(line, " : ", 2)[1])
+			if len(rest) > 1 {
+				level = strings.ToUpper(rest[1])
 			}
 		}
 		if diskCount <= 1 {
@@ -944,9 +1066,13 @@ func stOverviewOf(spaces []stSpace, disks []stDiskRow, arrays []stArray) stOverv
 /* ---------------- 快照 ---------------- */
 
 func stSnapshots() ([]stSnapGroup, int, string) {
+	return stSnapshotsOf(stSpaces())
+}
+
+func stSnapshotsOf(spaces []stSpace) ([]stSnapGroup, int, string) {
 	var groups []stSnapGroup
 	total := 0
-	for _, sp := range stSpaces() {
+	for _, sp := range spaces {
 		g := stSnapGroup{Volume: sp.Name, Mount: sp.Mount, FS: sp.FSType}
 		switch sp.FSType {
 		case "btrfs":
@@ -1042,10 +1168,22 @@ func stZfsSnaps(mount string) ([]stSnap, string) {
 
 /* ---------------- 组装 ---------------- */
 
-func stBuild() map[string]any {
-	devs := stDeviceList()
-	spaces := stSpaces()
-	arrays, arraysAt := stArrays()
+func stBuild(force bool) map[string]any {
+	// 三件互不依赖的采集并行跑，远端模式下少等几轮 RTT
+	var (
+		usages   []DiskUsage
+		devs     []stDev
+		arrays   []stArray
+		arraysAt string
+	)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); usages = diskUsages() }()
+	go func() { defer wg.Done(); devs = stDeviceList() }()
+	go func() { defer wg.Done(); arrays, arraysAt = stArrays() }()
+	wg.Wait()
+
+	spaces := stSpacesWith(usages, devs)
 
 	partOf := map[string][]string{}
 	for _, sp := range spaces {
@@ -1054,8 +1192,34 @@ func stBuild() map[string]any {
 		}
 	}
 
+	// SMART 每块盘一条 smartctl（可能要唤醒盘），并行问；结果另有 30 秒缓存
+	hasSmart := hasCmd("smartctl")
+	sms := make([]stSmart, len(devs))
+	var swg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for i := range devs {
+		swg.Add(1)
+		go func(i int) {
+			defer swg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			sms[i] = stSmartCached(devs[i].Name, force)
+		}(i)
+	}
+	var (
+		groups []stSnapGroup
+		total  int
+		snapAt string
+	)
+	swg.Add(1)
+	go func() {
+		defer swg.Done()
+		groups, total, snapAt = stSnapshotsOf(spaces)
+	}()
+	swg.Wait()
+
 	var rows []stDiskRow
-	for _, d := range devs {
+	for i, d := range devs {
 		r := stDiskRow{
 			Idx: d.Idx, Name: d.Name, Path: d.Path, Kind: d.Kind,
 			TypeShort: d.TypeShort, TypeTitle: d.Kind + " · " + d.Interface,
@@ -1072,7 +1236,7 @@ func stBuild() map[string]any {
 		r.WriteText = fmtRate(wr)
 		r.Asleep = rd == 0 && wr == 0
 
-		sm := stSmartOf(d.Name)
+		sm := sms[i]
 		if sm.Temp > 0 {
 			r.Temp = strconv.FormatFloat(sm.Temp, 'f', 0, 64) + "℃"
 		}
@@ -1100,22 +1264,89 @@ func stBuild() map[string]any {
 	}
 
 	ov := stOverviewOf(spaces, rows, arrays)
-	groups, total, at := stSnapshots()
 
 	return map[string]any{
 		"overview":  ov,
 		"disks":     rows,
 		"spaces":    spaces,
 		"arrays":    map[string]any{"list": arrays, "at": arraysAt},
-		"snapshots": map[string]any{"groups": groups, "total": total, "at": at},
+		"snapshots": map[string]any{"groups": groups, "total": total, "at": snapAt},
 		"tools": map[string]any{
-			"smartctl": hasCmd("smartctl"),
+			"smartctl": hasSmart,
 			"btrfs":    hasCmd("btrfs"),
 			"zfs":      hasCmd("zpool"),
 			"mdadm":    hasCmd("mdadm"),
 		},
 		"at": time.Now().Format("15:04:05"),
 	}
+}
+
+// 整页数据 10 秒内复用；硬盘的实时读写由 /api/st/live 单独叠加，不触发全量重建。
+var (
+	stCacheMu  sync.Mutex
+	stCacheVal map[string]any
+	stCacheAt  time.Time
+	stCacheGen int64
+	stBuildMu  sync.Mutex
+)
+
+const stCacheTTL = 10 * time.Second
+
+func stStoreCache(v map[string]any, gen int64) {
+	stCacheMu.Lock()
+	stCacheVal, stCacheAt, stCacheGen = v, time.Now(), gen
+	stCacheMu.Unlock()
+}
+
+func stGet(force bool) map[string]any {
+	gen := srcGen()
+	if !force {
+		stCacheMu.Lock()
+		if stCacheVal != nil && stCacheGen == gen && time.Since(stCacheAt) < stCacheTTL {
+			v := stCacheVal
+			stCacheMu.Unlock()
+			return v
+		}
+		stCacheMu.Unlock()
+	}
+	stBuildMu.Lock()
+	defer stBuildMu.Unlock()
+	if !force {
+		stCacheMu.Lock()
+		if stCacheVal != nil && stCacheGen == gen && time.Since(stCacheAt) < stCacheTTL {
+			v := stCacheVal
+			stCacheMu.Unlock()
+			return v
+		}
+		stCacheMu.Unlock()
+	}
+	v := stBuild(force)
+	// 构建期间切了主机：这份是上一台机器的数据，不能按新代次缓存
+	if srcGen() == gen {
+		stStoreCache(v, gen)
+	}
+	return v
+}
+
+// stSnapshot 拿最近一次完整结果（不因过期而重建），给 2 秒一次的实时轮询叠加读写速率用。
+func stSnapshot() map[string]any {
+	stCacheMu.Lock()
+	if stCacheVal != nil && stCacheGen == srcGen() {
+		v := stCacheVal
+		stCacheMu.Unlock()
+		return v
+	}
+	stCacheMu.Unlock()
+	return stGet(false)
+}
+
+func stResetCaches() {
+	stSmartMu.Lock()
+	stSmartCache = map[string]stSmartEntry{}
+	stSmartMu.Unlock()
+	stCacheMu.Lock()
+	stCacheVal, stCacheAt, stCacheGen = nil, time.Time{}, 0
+	stCacheMu.Unlock()
 }
 
 func stEmmcWear(name string) int {
@@ -1213,7 +1444,31 @@ func stDiagOf(r stDiskRow, sm stSmart, spaces []stSpace) stDiag {
 }
 
 func apiStorage(w http.ResponseWriter, r *http.Request) {
-	ok(w, stBuild())
+	fresh := r.URL.Query().Get("fresh") == "1" || r.URL.Query().Get("fresh") == "true"
+	ok(w, stGet(fresh))
+}
+
+// apiStLive 只刷新硬盘的实时读写速率，复用最近一次完整快照里的其余字段，
+// 不再每 2 秒跑一遍 smartctl / 存储卷 / 快照。
+func apiStLive(w http.ResponseWriter, r *http.Request) {
+	base := stSnapshot()
+	out := make(map[string]any, len(base))
+	for k, v := range base {
+		out[k] = v
+	}
+	if rows, ok := base["disks"].([]stDiskRow); ok {
+		cp := make([]stDiskRow, len(rows))
+		copy(cp, rows)
+		for i := range cp {
+			rd, wr := stRate(cp[i].Name)
+			cp[i].ReadText = fmtRate(rd)
+			cp[i].WriteText = fmtRate(wr)
+			cp[i].Asleep = rd == 0 && wr == 0
+		}
+		out["disks"] = cp
+	}
+	out["at"] = time.Now().Format("15:04:05")
+	ok(w, out)
 }
 
 func apiStorageSmart(w http.ResponseWriter, r *http.Request) {

@@ -93,9 +93,28 @@ func powerModel() (model, label string, idle, full, base float64) {
 	return "x86", "桌面级 x86：CPU 待机 12W、满载 65W，主板 18W（不含独显）", 12, 65, 18
 }
 
+var (
+	raplEnvMu  sync.Mutex
+	raplEnvKey string
+	raplEnvOK  bool
+	raplEnvAt  time.Time
+)
+
 func envHasRAPL() bool {
+	key := strconv.FormatInt(srcGen(), 10)
+	raplEnvMu.Lock()
+	if raplEnvKey == key && time.Since(raplEnvAt) < 60*time.Second {
+		v := raplEnvOK
+		raplEnvMu.Unlock()
+		return v
+	}
+	raplEnvMu.Unlock()
 	_, err := hostStat("/sys/class/powercap/intel-rapl:0/energy_uj")
-	return err == nil
+	good := err == nil
+	raplEnvMu.Lock()
+	raplEnvKey, raplEnvOK, raplEnvAt = key, good, time.Now()
+	raplEnvMu.Unlock()
+	return good
 }
 
 func raplEnergy() uint64 {
@@ -110,13 +129,20 @@ func raplEnergy() uint64 {
 // diskPowerStats 机械盘与固态盘的功耗差别很大：这里只统计整盘（不含分区）
 func diskPowerStats() (total, spinning int) {
 	entries, _ := hostReadDir("/sys/block")
+	var names []string
+	var pf []string
 	for _, e := range entries {
 		n := e.Name()
 		if strings.HasPrefix(n, "loop") || strings.HasPrefix(n, "ram") || strings.HasPrefix(n, "zram") ||
 			strings.HasPrefix(n, "dm-") || strings.HasPrefix(n, "md") || strings.HasPrefix(n, "sr") {
 			continue
 		}
-		total++
+		names = append(names, n)
+		pf = append(pf, "/sys/block/"+n+"/queue/rotational")
+	}
+	hostPrefetch(pf...)
+	total = len(names)
+	for _, n := range names {
 		if readTrim("/sys/block/"+n+"/queue/rotational") == "1" {
 			spinning++
 		}

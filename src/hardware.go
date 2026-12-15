@@ -6,14 +6,22 @@ import (
 )
 
 func cpuCache() string {
-	paths, _ := hostReadDir("/sys/devices/system/cpu/cpu0/cache")
+	// 缓存层级固定在 cpu0/cache/index0..4；这几个路径已在 hwPrefetchStatic 里一起预取了，
+	// 省掉一次 readdir，也省掉本地再发一条 cat 命令
+	paths := make([]string, 0, 5)
+	for i := 0; i < 5; i++ {
+		paths = append(paths, "/sys/devices/system/cpu/cpu0/cache/index"+strconv.Itoa(i)+"/size")
+	}
 	var size uint64
 	for _, p := range paths {
-		b, err := hostReadFile("/sys/devices/system/cpu/cpu0/cache/" + p.Name() + "/size")
+		b, err := hostReadFile(p)
 		if err != nil {
 			continue
 		}
 		s := strings.TrimSpace(string(b))
+		if s == "" {
+			continue
+		}
 		mult := uint64(1)
 		if strings.HasSuffix(s, "K") {
 			mult, s = 1024, strings.TrimSuffix(s, "K")
@@ -31,16 +39,12 @@ func cpuCache() string {
 }
 
 func cpuMaxFreq() float64 {
-	paths, _ := hostReadDir("/sys/devices/system/cpu/cpu0/cpufreq")
-	for _, p := range paths {
-		if p.Name() == "cpuinfo_max_freq" {
-			b, err := hostReadFile("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
-			if err == nil {
-				if v, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64); err == nil {
-					return round2(v / 1000)
-				}
-			}
-		}
+	b, err := hostReadFile("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
+	if err != nil {
+		return 0
+	}
+	if v, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64); err == nil {
+		return round2(v / 1000)
 	}
 	return 0
 }
